@@ -1113,3 +1113,43 @@ func TestHeadEntity_WithIfNoneMatch_Matching(t *testing.T) {
 		t.Errorf("Body should be empty for HEAD request, got %d bytes", w.Body.Len())
 	}
 }
+
+func TestETagTimestampChangesWithinOneSecond(t *testing.T) {
+	service, db := setupETagTimestampTestService(t)
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	db.NowFunc = func() time.Time { return clock }
+	row := ETagProductWithTimestamp{ID: 1, Name: "initial", LastUpdated: clock}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	const path = "/ETagProductWithTimestamps(1)"
+	get := func() string {
+		w := httptest.NewRecorder()
+		service.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		tag := w.Header().Get("ETag")
+		if w.Code != http.StatusOK || tag == "" {
+			t.Fatalf("GET returned %d, ETag %q: %s", w.Code, tag, w.Body)
+		}
+		return tag
+	}
+	patch := func(tag string, want int) {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPatch, path, bytes.NewBufferString(`{"name":"updated"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("If-Match", tag)
+		service.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("PATCH returned %d, want %d: %s", w.Code, want, w.Body)
+		}
+	}
+
+	original := get()
+	patch(original, http.StatusNoContent)
+	updated := get()
+	if updated == original {
+		t.Fatal("a successful write must advance the ETag")
+	}
+	patch(original, http.StatusPreconditionFailed)
+	patch(updated, http.StatusNoContent)
+}

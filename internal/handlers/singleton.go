@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/nlstn/go-odata/internal/auth"
-	"github.com/nlstn/go-odata/internal/etag"
 	"github.com/nlstn/go-odata/internal/preference"
 	"github.com/nlstn/go-odata/internal/query"
 	"github.com/nlstn/go-odata/internal/response"
@@ -121,22 +120,12 @@ func (h *EntityHandler) handlePatchSingleton(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Handle ETag if present
-	if h.metadata.ETagProperty != nil {
-		ifMatch := r.Header.Get(HeaderIfMatch)
-		currentETag := etag.Generate(entityInstance, h.metadata)
-
-		if !etag.Match(ifMatch, currentETag) {
-			if writeErr := response.WriteError(w, r, http.StatusPreconditionFailed, ErrMsgPreconditionFailed,
-				ErrDetailPreconditionFailed); writeErr != nil {
-				h.logger.Error("Error writing error response", "error", writeErr)
-			}
-			return
+	mutationDB, err := h.prepareETagMutation(w, r, h.db.WithContext(r.Context()), entityInstance)
+	if err != nil {
+		if !isTransactionHandled(err) {
+			h.writeDatabaseError(w, r, err)
 		}
-
-		if !h.enforceIfNoneMatch(w, r, currentETag) {
-			return
-		}
+		return
 	}
 
 	// Parse the update data from request body
@@ -160,9 +149,13 @@ func (h *EntityHandler) handlePatchSingleton(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Apply updates to the entity
-	if err := h.db.Model(entityInstance).Updates(updateData).Error; err != nil {
-		h.writeDatabaseError(w, r, err)
+	h.setPatchETag(mutationDB, entityInstance, updateData)
+	result := mutationDB.Model(entityInstance).Updates(updateData)
+	if result.Error != nil {
+		h.writeDatabaseError(w, r, result.Error)
+		return
+	}
+	if err := h.verifyETagMutation(w, r, result); err != nil {
 		return
 	}
 
@@ -199,22 +192,12 @@ func (h *EntityHandler) handlePutSingleton(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Handle ETag if present
-	if h.metadata.ETagProperty != nil {
-		ifMatch := r.Header.Get(HeaderIfMatch)
-		currentETag := etag.Generate(existingEntity, h.metadata)
-
-		if !etag.Match(ifMatch, currentETag) {
-			if writeErr := response.WriteError(w, r, http.StatusPreconditionFailed, ErrMsgPreconditionFailed,
-				ErrDetailPreconditionFailed); writeErr != nil {
-				h.logger.Error("Error writing error response", "error", writeErr)
-			}
-			return
+	mutationDB, err := h.prepareETagMutation(w, r, h.db.WithContext(r.Context()), existingEntity)
+	if err != nil {
+		if !isTransactionHandled(err) {
+			h.writeDatabaseError(w, r, err)
 		}
-
-		if !h.enforceIfNoneMatch(w, r, currentETag) {
-			return
-		}
+		return
 	}
 
 	// Parse the new entity data from request body via an intermediate map so
@@ -253,9 +236,13 @@ func (h *EntityHandler) handlePutSingleton(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Update the entity in the database (replace all fields)
-	if err := h.db.Model(existingEntity).Select("*").Updates(newEntity).Error; err != nil {
-		h.writeDatabaseError(w, r, err)
+	mutationDB = h.setReplacementETag(mutationDB, existingEntity, newEntity)
+	result := mutationDB.Model(existingEntity).Select("*").Updates(newEntity)
+	if result.Error != nil {
+		h.writeDatabaseError(w, r, result.Error)
+		return
+	}
+	if err := h.verifyETagMutation(w, r, result); err != nil {
 		return
 	}
 
