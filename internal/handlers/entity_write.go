@@ -18,30 +18,52 @@ import (
 	"github.com/nlstn/go-odata/internal/version"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var errETagMismatch = errors.New("etag mismatch")
 var errAuthorizationDenied = errors.New("authorization denied")
 
-// enforceIfNoneMatch implements the RFC 7232 §3.2 If-None-Match precondition for
-// mutating requests: if the header is "*" or lists the current ETag, the request
-// must fail with 412 rather than be applied. Writes the 412 response itself and
-// returns false when the precondition fails; returns true when the request may proceed.
-func (h *EntityHandler) enforceIfNoneMatch(w http.ResponseWriter, r *http.Request, currentETag string) bool {
-	ifNoneMatch := r.Header.Get(HeaderIfNoneMatch)
-	if ifNoneMatch == "" {
-		return true
+// prepareETagMutation checks the request against the fetched version and adds
+// that version to the write predicate. The predicate closes the gap between
+// the read and the mutation, even when both run inside a transaction.
+func (h *EntityHandler) prepareETagMutation(w http.ResponseWriter, r *http.Request, tx *gorm.DB, entity interface{}) (*gorm.DB, error) {
+	property := h.metadata.ETagProperty
+	if property == nil {
+		return tx, nil
 	}
 
-	if etag.NoneMatch(ifNoneMatch, currentETag) {
-		return true
+	currentETag := etag.Generate(entity, h.metadata)
+	if !etag.Match(r.Header.Get(HeaderIfMatch), currentETag) || !etag.NoneMatch(r.Header.Get(HeaderIfNoneMatch), currentETag) {
+		return nil, h.writeETagConflict(w, r, http.StatusPreconditionFailed)
 	}
 
-	if writeErr := response.WriteError(w, r, http.StatusPreconditionFailed, ErrMsgPreconditionFailed,
-		ErrDetailPreconditionFailed); writeErr != nil {
-		h.logger.Error("Error writing error response", "error", writeErr)
+	value := reflect.Indirect(reflect.ValueOf(entity)).FieldByName(property.FieldName)
+	if !value.IsValid() || !value.CanInterface() || property.ColumnName == "" {
+		return nil, fmt.Errorf("cannot read ETag property %q", property.FieldName)
 	}
-	return false
+	return tx.Where(clause.Eq{Column: clause.Column{Name: property.ColumnName}, Value: value.Interface()}), nil
+}
+
+func (h *EntityHandler) verifyETagMutation(w http.ResponseWriter, r *http.Request, result *gorm.DB) error {
+	if h.metadata.ETagProperty == nil || result.RowsAffected != 0 {
+		return nil
+	}
+	if r.Header.Get(HeaderIfMatch) != "" || r.Header.Get(HeaderIfNoneMatch) != "" {
+		return h.writeETagConflict(w, r, http.StatusPreconditionFailed)
+	}
+	return h.writeETagConflict(w, r, http.StatusConflict)
+}
+
+func (h *EntityHandler) writeETagConflict(w http.ResponseWriter, r *http.Request, status int) error {
+	code, detail := ErrMsgPreconditionFailed, ErrDetailPreconditionFailed
+	if status == http.StatusConflict {
+		code, detail = "Conflict", "The entity changed while the request was being processed"
+	}
+	if err := response.WriteError(w, r, status, code, detail); err != nil {
+		h.logger.Error("Error writing error response", "error", err)
+	}
+	return newTransactionHandledError(errETagMismatch)
 }
 
 // handleDeleteEntity handles DELETE requests for individual entities
@@ -98,21 +120,9 @@ func (h *EntityHandler) handleDeleteEntity(w http.ResponseWriter, r *http.Reques
 			return newTransactionHandledError(errAuthorizationDenied)
 		}
 
-		if h.metadata.ETagProperty != nil {
-			ifMatch := r.Header.Get(HeaderIfMatch)
-			currentETag := etag.Generate(entity, h.metadata)
-
-			if !etag.Match(ifMatch, currentETag) {
-				if writeErr := response.WriteError(w, r, http.StatusPreconditionFailed, ErrMsgPreconditionFailed,
-					ErrDetailPreconditionFailed); writeErr != nil {
-					h.logger.Error("Error writing error response", "error", writeErr)
-				}
-				return newTransactionHandledError(errETagMismatch)
-			}
-
-			if !h.enforceIfNoneMatch(w, r, currentETag) {
-				return newTransactionHandledError(errETagMismatch)
-			}
+		mutationDB, err := h.prepareETagMutation(w, r, tx, entity)
+		if err != nil {
+			return err
 		}
 
 		if err := h.callBeforeDelete(entity, hookReq); err != nil {
@@ -120,9 +130,13 @@ func (h *EntityHandler) handleDeleteEntity(w http.ResponseWriter, r *http.Reques
 			return newTransactionHandledError(err)
 		}
 
-		if err := tx.Delete(entity).Error; err != nil {
-			h.writeDeleteDatabaseError(w, r, err)
-			return newTransactionHandledError(err)
+		result := mutationDB.Delete(entity)
+		if result.Error != nil {
+			h.writeDeleteDatabaseError(w, r, result.Error)
+			return newTransactionHandledError(result.Error)
+		}
+		if err := h.verifyETagMutation(w, r, result); err != nil {
+			return err
 		}
 
 		if err := h.callAfterDelete(entity, hookReq); err != nil {
@@ -217,21 +231,9 @@ func (h *EntityHandler) handlePatchEntity(w http.ResponseWriter, r *http.Request
 			return newTransactionHandledError(errAuthorizationDenied)
 		}
 
-		if h.metadata.ETagProperty != nil {
-			ifMatch := r.Header.Get(HeaderIfMatch)
-			currentETag := etag.Generate(entity, h.metadata)
-
-			if !etag.Match(ifMatch, currentETag) {
-				if writeErr := response.WriteError(w, r, http.StatusPreconditionFailed, ErrMsgPreconditionFailed,
-					ErrDetailPreconditionFailed); writeErr != nil {
-					h.logger.Error("Error writing error response", "error", writeErr)
-				}
-				return newTransactionHandledError(errETagMismatch)
-			}
-
-			if !h.enforceIfNoneMatch(w, r, currentETag) {
-				return newTransactionHandledError(errETagMismatch)
-			}
+		mutationDB, err := h.prepareETagMutation(w, r, tx, entity)
+		if err != nil {
+			return err
 		}
 
 		updateData, err := h.parsePatchRequestBody(r, w)
@@ -304,22 +306,15 @@ func (h *EntityHandler) handlePatchEntity(w http.ResponseWriter, r *http.Request
 			return newTransactionHandledError(err)
 		}
 
-		// Manually increment ETag property (Version field) for PATCH operations
-		// GORM's BeforeUpdate hook is not triggered when using Updates() with a map
-		if h.metadata.ETagProperty != nil {
-			h.incrementETagProperty(entity)
-			// Add the incremented version to updateData so it gets persisted
-			entityVal := reflect.ValueOf(entity).Elem()
-			etagField := entityVal.FieldByName(h.metadata.ETagProperty.FieldName)
-			if etagField.IsValid() {
-				// Use the column name from metadata for the database update
-				updateData[h.metadata.ETagProperty.ColumnName] = etagField.Interface()
-			}
-		}
+		h.setPatchETag(mutationDB, entity, updateData)
 
-		if err := tx.Model(entity).Updates(updateData).Error; err != nil {
-			h.writeDatabaseError(w, r, err)
-			return newTransactionHandledError(err)
+		result := mutationDB.Model(entity).Updates(updateData)
+		if result.Error != nil {
+			h.writeDatabaseError(w, r, result.Error)
+			return newTransactionHandledError(result.Error)
+		}
+		if err := h.verifyETagMutation(w, r, result); err != nil {
+			return err
 		}
 
 		if err := h.applyPendingCollectionBindings(ctx, tx, entity, pendingBindings); err != nil {
@@ -509,21 +504,9 @@ func (h *EntityHandler) handlePutEntity(w http.ResponseWriter, r *http.Request, 
 			return newTransactionHandledError(errAuthorizationDenied)
 		}
 
-		if h.metadata.ETagProperty != nil {
-			ifMatch := r.Header.Get(HeaderIfMatch)
-			currentETag := etag.Generate(entity, h.metadata)
-
-			if !etag.Match(ifMatch, currentETag) {
-				if writeErr := response.WriteError(w, r, http.StatusPreconditionFailed, ErrMsgPreconditionFailed,
-					ErrDetailPreconditionFailed); writeErr != nil {
-					h.logger.Error("Error writing error response", "error", writeErr)
-				}
-				return newTransactionHandledError(errETagMismatch)
-			}
-
-			if !h.enforceIfNoneMatch(w, r, currentETag) {
-				return newTransactionHandledError(errETagMismatch)
-			}
+		mutationDB, err := h.prepareETagMutation(w, r, tx, entity)
+		if err != nil {
+			return err
 		}
 
 		if err := h.preserveKeyProperties(entity, replacementEntity); err != nil {
@@ -544,17 +527,15 @@ func (h *EntityHandler) handlePutEntity(w http.ResponseWriter, r *http.Request, 
 			return newTransactionHandledError(err)
 		}
 
-		// Manually increment ETag property (Version field) for PUT operations
-		// GORM's BeforeUpdate hook is not triggered reliably with Updates()
-		if h.metadata.ETagProperty != nil {
-			h.incrementETagProperty(entity)
-			// Copy the incremented version to the replacement entity
-			h.copyETagProperty(entity, replacementEntity)
-		}
+		mutationDB = h.setReplacementETag(mutationDB, entity, replacementEntity)
 
-		if err := tx.Model(entity).Select("*").Updates(replacementEntity).Error; err != nil {
-			h.writeDatabaseError(w, r, err)
-			return newTransactionHandledError(err)
+		result := mutationDB.Model(entity).Select("*").Updates(replacementEntity)
+		if result.Error != nil {
+			h.writeDatabaseError(w, r, result.Error)
+			return newTransactionHandledError(result.Error)
+		}
+		if err := h.verifyETagMutation(w, r, result); err != nil {
+			return err
 		}
 
 		if err := h.callAfterUpdate(entity, hookReq); err != nil {
@@ -741,26 +722,55 @@ func (h *EntityHandler) removeODataBindAnnotations(updateData map[string]interfa
 	}
 }
 
-// incrementETagProperty increments the ETag property (Version field) on an entity
-// This is needed because GORM's BeforeUpdate hook is not triggered when using Updates() with a map
-func (h *EntityHandler) incrementETagProperty(entity interface{}) {
+func (h *EntityHandler) setPatchETag(db *gorm.DB, entity interface{}, updates map[string]interface{}) {
+	property := h.metadata.ETagProperty
+	if property == nil {
+		return
+	}
+	h.advanceETagProperty(db, entity)
+	if field := reflect.ValueOf(entity).Elem().FieldByName(property.FieldName); field.IsValid() && field.CanInterface() {
+		updates[property.ColumnName] = field.Interface()
+	}
+}
+
+func (h *EntityHandler) setReplacementETag(db *gorm.DB, entity, replacement interface{}) *gorm.DB {
+	timestamp := h.advanceETagProperty(db, entity)
+	h.copyETagProperty(entity, replacement)
+	if !timestamp.IsZero() {
+		// GORM's struct update uses NowFunc for auto-update timestamp fields.
+		return db.Session(&gorm.Session{NowFunc: func() time.Time { return timestamp }})
+	}
+	return db
+}
+
+// advanceETagProperty advances integer versions and timestamp-based versions.
+func (h *EntityHandler) advanceETagProperty(db *gorm.DB, entity interface{}) time.Time {
 	if h.metadata.ETagProperty == nil {
-		return
+		return time.Time{}
+	}
+	field := reflect.ValueOf(entity).Elem().FieldByName(h.metadata.ETagProperty.FieldName)
+	if !field.IsValid() || !field.CanSet() {
+		h.logger.Error("Cannot advance ETag property", "property", h.metadata.ETagProperty.FieldName)
+		return time.Time{}
 	}
 
-	entityVal := reflect.ValueOf(entity).Elem()
-	etagField := entityVal.FieldByName(h.metadata.ETagProperty.FieldName)
-
-	if !etagField.IsValid() || !etagField.CanSet() {
-		h.logger.Error("Cannot increment ETag property", "property", h.metadata.ETagProperty.FieldName)
-		return
+	switch field.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		field.SetInt(field.Int() + 1)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		field.SetUint(field.Uint() + 1)
+	case reflect.Struct:
+		if previous, ok := field.Interface().(time.Time); ok {
+			// Milliseconds survive the default timestamp precision of supported databases.
+			next := db.NowFunc().Truncate(time.Millisecond)
+			if !next.After(previous.Truncate(time.Millisecond)) {
+				next = previous.Truncate(time.Millisecond).Add(time.Millisecond)
+			}
+			field.Set(reflect.ValueOf(next))
+			return next
+		}
 	}
-
-	// Handle int-based version fields
-	if etagField.Kind() == reflect.Int || etagField.Kind() == reflect.Int32 || etagField.Kind() == reflect.Int64 {
-		currentValue := etagField.Int()
-		etagField.SetInt(currentValue + 1)
-	}
+	return time.Time{}
 }
 
 // copyETagProperty copies the ETag property value from source to destination

@@ -185,10 +185,10 @@ func etagHash(entity interface{}, meta *metadata.EntityMetadata) (uint64, bool) 
 			// extra allocation.
 			if fieldValue.CanAddr() {
 				t := fieldValue.Addr().Interface().(*time.Time) //nolint:errcheck // type guaranteed by the timeType check above
-				etagSource = strconv.FormatInt(t.Unix(), 10)
+				etagSource = timestampETagSource(*t)
 			} else {
 				t := fieldValue.Interface().(time.Time) //nolint:errcheck // type guaranteed by the timeType check above
-				etagSource = strconv.FormatInt(t.Unix(), 10)
+				etagSource = timestampETagSource(t)
 			}
 		} else {
 			etagSource = fmt.Sprintf("%v", fieldValue.Interface())
@@ -256,12 +256,19 @@ func etagHashFromMap(entity interface{}, meta *metadata.EntityMetadata) (uint64,
 	case float64:
 		etagSource = strconv.FormatFloat(v, 'f', -1, 64)
 	case time.Time:
-		etagSource = strconv.FormatInt(v.Unix(), 10)
+		etagSource = timestampETagSource(v)
 	default:
 		etagSource = fmt.Sprintf("%v", v)
 	}
 
 	return xxhash.Sum64String(etagSource), true
+}
+
+func timestampETagSource(t time.Time) string {
+	if t.Nanosecond() == 0 {
+		return strconv.FormatInt(t.Unix(), 10)
+	}
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 // Parse extracts the ETag value from a quoted ETag string

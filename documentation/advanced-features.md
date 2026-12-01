@@ -146,14 +146,19 @@ type Product struct {
 You can use any field type for ETags:
 - **Integer fields** (e.g., `Version int`) - Common for version numbers
 - **Timestamp fields** (e.g., `LastModified time.Time`) - Tracks last modification
-- **String fields** - Custom version identifiers
+- **String fields** - Custom version identifiers managed by the application or database
+
+Built-in PATCH and PUT operations advance integer and `time.Time` ETag fields.
+For a custom version identifier, arrange for your application or database to
+change the value whenever the resource changes. Custom overwrite handlers are
+responsible for enforcing their own write preconditions.
 
 ### How ETags Work
 
 1. **GET requests** return an `ETag` header and `@odata.etag` annotation
 2. **Clients** store the ETag and send it back in an `If-Match` header when updating
-3. **UPDATE/DELETE operations** validate that the `If-Match` header matches the current ETag
-4. If ETags don't match, a `412 Precondition Failed` response is returned
+3. **UPDATE/DELETE operations** validate the supplied preconditions and check the read version again in the database mutation
+4. A stale conditional write returns `412 Precondition Failed`. A write without preconditions that loses a race on an ETag-enabled entity returns `409 Conflict`.
 
 ### Using ETags
 
@@ -218,11 +223,11 @@ Content-Type: application/json
 
 - **Specific ETag**: `If-Match: W/"abc123..."` - Match only if ETag is exactly this value
 - **Wildcard**: `If-Match: *` - Match if the entity exists (any ETag value)
-- **No header**: Update proceeds without validation
+- **No header**: Update proceeds without a client precondition
 
 ### ETag Generation
 
-ETags are automatically generated as weak ETags (format: `W/"hash"`) using SHA-256 hash of the ETag field value. The same field value always produces the same ETag.
+ETags are automatically generated as weak ETags (format: `W/"hash"`) from a hash of the ETag field value. The same field value always produces the same ETag.
 
 Per OData v4 specification, ETags are included in:
 1. **HTTP Header**: `ETag: W/"abc123..."` - Used by clients for conditional requests
