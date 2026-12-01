@@ -333,6 +333,11 @@ func (h *EntityHandler) HandleCollectionRef(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if err := applyPolicyFilter(r, h.policy, buildEntityResourceDescriptor(h.metadata, "", []string{"$ref"}), queryOptions); err != nil {
+		WriteError(w, r, http.StatusForbidden, "Authorization failed", err.Error())
+		return
+	}
+
 	// Invoke BeforeReadCollection hooks for authorization
 	if hookErr := callBeforeReadCollection(h.metadata, r, queryOptions); hookErr != nil {
 		h.writeHookError(w, r, hookErr, http.StatusForbidden, "Authorization failed")
