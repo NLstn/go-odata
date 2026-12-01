@@ -141,7 +141,11 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 	}
 
 	// Fetch the parent entity with the navigation property preloaded
-	parent, err := h.fetchParentEntityWithNav(entityKey, navProp.Name)
+	filter, err := h.navigationPolicyFilter(w, r, targetMetadata)
+	if err != nil {
+		return
+	}
+	parent, err := h.fetchParentEntityWithNav(entityKey, navProp.Name, filter)
 	if err != nil {
 		h.handleFetchError(w, r, err, entityKey)
 		return
@@ -530,8 +534,12 @@ func (h *EntityHandler) handleNavigationCollectionItem(w http.ResponseWriter, r 
 		return
 	}
 
-	// Preload the navigation property to verify the relationship
-	parentDB = parentDB.Preload(navProp.Name)
+	// Preload the policy-visible navigation rows to verify the relationship.
+	filter, err := h.navigationPolicyFilter(w, r, targetMetadata)
+	if err != nil {
+		return
+	}
+	parentDB = parentDB.Preload(navProp.Name, filter)
 	if err := parentDB.First(parent).Error; err != nil {
 		h.handleFetchError(w, r, err, entityKey)
 		return
@@ -670,7 +678,11 @@ func (h *EntityHandler) handleGetNavigationPropertyCount(w http.ResponseWriter, 
 	}
 
 	// Fetch the parent entity with the navigation property preloaded
-	parent, err := h.fetchParentEntityWithNav(entityKey, navProp.Name)
+	filter, err := h.navigationPolicyFilter(w, r, targetMetadata)
+	if err != nil {
+		return
+	}
+	parent, err := h.fetchParentEntityWithNav(entityKey, navProp.Name, filter)
 	if err != nil {
 		h.handleFetchError(w, r, err, entityKey)
 		return
@@ -710,8 +722,21 @@ func (h *EntityHandler) handleOptionsNavigationPropertyCount(w http.ResponseWrit
 	w.WriteHeader(http.StatusOK)
 }
 
-// fetchParentEntityWithNav fetches the parent entity and preloads the specified navigation property
-func (h *EntityHandler) fetchParentEntityWithNav(entityKey, navPropertyName string) (interface{}, error) {
+// navigationPolicyFilter builds a preload scope for reads that do not use the
+// collection query pipeline.
+func (h *EntityHandler) navigationPolicyFilter(w http.ResponseWriter, r *http.Request, target *metadata.EntityMetadata) (func(*gorm.DB) *gorm.DB, error) {
+	filter, err := policyQueryFilter(r, h.policy, buildEntityResourceDescriptor(target, "", nil), auth.OperationQuery)
+	if err != nil {
+		WriteError(w, r, http.StatusForbidden, "Authorization failed", err.Error())
+		return nil, err
+	}
+	return func(db *gorm.DB) *gorm.DB {
+		return query.ApplyFilterOnly(db, filter, target, h.logger)
+	}, nil
+}
+
+// fetchParentEntityWithNav fetches the parent entity and preloads the specified navigation property.
+func (h *EntityHandler) fetchParentEntityWithNav(entityKey, navPropertyName string, preloadArgs ...interface{}) (interface{}, error) {
 	parent := reflect.New(h.metadata.EntityType).Interface()
 
 	var db *gorm.DB
@@ -729,7 +754,7 @@ func (h *EntityHandler) fetchParentEntityWithNav(entityKey, navPropertyName stri
 		}
 	}
 
-	db = db.Preload(navPropertyName)
+	db = db.Preload(navPropertyName, preloadArgs...)
 	return parent, db.First(parent).Error
 }
 

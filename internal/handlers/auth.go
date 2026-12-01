@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"reflect"
@@ -100,11 +101,21 @@ func applyPolicyFiltersToExpand(r *http.Request, policy auth.Policy, entityMetad
 	for i := range expand {
 		expandOpt := &expand[i]
 		targetMetadata, err := entityMetadata.ResolveNavigationTarget(expandOpt.NavigationProperty)
-		if err != nil || targetMetadata == nil {
-			continue
+		if err != nil {
+			return fmt.Errorf("cannot authorize expansion %q: %w", expandOpt.NavigationProperty, err)
 		}
 
 		resource := buildEntityResourceDescriptor(targetMetadata, "", nil)
+		operation := auth.OperationRead
+		if entityMetadata.FindNavigationProperty(expandOpt.NavigationProperty).NavigationIsArray {
+			operation = auth.OperationQuery
+		}
+		if decision := policy.Authorize(buildAuthContext(r), resource, operation); !decision.Allowed {
+			if decision.Reason != "" {
+				return fmt.Errorf("expansion %q denied: %s", expandOpt.NavigationProperty, decision.Reason)
+			}
+			return fmt.Errorf("expansion %q denied", expandOpt.NavigationProperty)
+		}
 		if err := applyPolicyFilterToExpression(r, policy, resource, &expandOpt.Filter); err != nil {
 			return err
 		}
