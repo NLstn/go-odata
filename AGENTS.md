@@ -46,6 +46,8 @@ When adding new tests:
 
 **CRITICAL: Compliance tests MUST strictly adhere to the OData v4 specification.**
 
+When fixing an OData specification violation, normally add a black-box regression test in [odata-compliance-suite](https://github.com/NLstn/odata-compliance-suite). Reproduce the violation through the public OData API, cite the relevant specification section, and verify that the test fails before the fix and passes after it. Use a go-odata test instead when the behavior cannot reasonably be exercised through the public API, and explain the exception in the pull request.
+
 The compliance test suite is a Go-based test suite that validates the library's compliance with the official OData v4 specification. It lives in its own repository at [github.com/NLstn/odata-compliance-suite](https://github.com/NLstn/odata-compliance-suite) (module path `github.com/nlstn/odata-compliance-suite`). This repo provides the reference OData server (`cmd/complianceserver`) that the suite runs against. Within the suite repository, tests are organized by OData version:
 
 - **`tests/v4_0/`** - OData 4.0 specification compliance tests
