@@ -225,3 +225,26 @@ func TestDataEndpointsRejectXML(t *testing.T) {
 		})
 	}
 }
+
+func TestPreferredResponseFormatWildcardPrecedence(t *testing.T) {
+	tests := []struct {
+		accept string
+		want   responseFormat
+	}{
+		{"application/json;q=0, application/*;q=1", responseFormatAtom},
+		{"application/atom+xml;q=0, application/*;q=1", responseFormatJSON},
+		{"*/*;q=1, application/json;q=0.1, application/atom+xml;q=0.5", responseFormatAtom},
+		{"*/*;q=1, application/*;q=0", responseFormatNone},
+		{"application/*;q=0, application/json;q=0.5, */*;q=1", responseFormatJSON},
+		{"application/json;q=0, application/atom+xml;q=0, application/*;q=1", responseFormatNone},
+		{"*/*", responseFormatJSON},
+		{"application/atom+xml, application/json", responseFormatAtom},
+	}
+	for _, tc := range tests {
+		t.Run(tc.accept, func(t *testing.T) {
+			if got := preferredResponseFormat(tc.accept); got != tc.want {
+				t.Errorf("preferredResponseFormat(%q) = %v, want %v", tc.accept, got, tc.want)
+			}
+		})
+	}
+}
