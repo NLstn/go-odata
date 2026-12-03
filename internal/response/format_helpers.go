@@ -330,55 +330,74 @@ const (
 )
 
 // preferredResponseFormat selects the supported representation with the highest
-// Accept quality value. A quality of zero means that representation is not
-// acceptable. Ties retain the order in which the media types were listed.
+// effective quality. RFC 9110 §12.5.1 gives the most specific matching range
+// precedence for each representation, including an explicit quality of zero.
 func preferredResponseFormat(accept string) responseFormat {
-	if accept == "" {
-		return responseFormatNone
+	type match struct {
+		quality     float64
+		specificity int
+		order       int
+	}
+	jsonMatch := match{specificity: -1}
+	atomMatch := match{specificity: -1}
+	prefer := func(candidate, current match) bool {
+		if candidate.specificity != current.specificity {
+			return candidate.specificity > current.specificity
+		}
+		return candidate.quality > current.quality
 	}
 
-	bestFormat := responseFormatNone
-	bestQuality := float64(0)
-	bestSpecificity := -1
-	for _, part := range strings.Split(accept, ",") {
+	for order, part := range strings.Split(accept, ",") {
 		parts := strings.Split(part, ";")
-		if len(parts) == 0 {
+		mediaType := strings.ToLower(strings.TrimSpace(parts[0]))
+		var specificity int
+		var matchesJSON, matchesAtom bool
+		switch mediaType {
+		case "application/json":
+			matchesJSON, specificity = true, 2
+		case "application/atom+xml":
+			matchesAtom, specificity = true, 2
+		case "application/*":
+			matchesJSON, matchesAtom, specificity = true, true, 1
+		case "*/*":
+			matchesJSON, matchesAtom = true, true
+		default:
 			continue
 		}
-		mimeType := strings.ToLower(strings.TrimSpace(parts[0]))
-		if !supportedFormatParameters(parts[1:], mimeType == "application/json" || mimeType == "application/*" || mimeType == "*/*") {
+		matchesJSON = matchesJSON && supportedFormatParameters(parts[1:], true)
+		matchesAtom = matchesAtom && supportedFormatParameters(parts[1:], false)
+		if !matchesJSON && !matchesAtom {
 			continue
 		}
-		quality := float64(1)
+
+		candidate := match{quality: 1, specificity: specificity, order: order}
 		for _, parameter := range parts[1:] {
-			pieces := strings.SplitN(strings.TrimSpace(parameter), "=", 2)
-			if len(pieces) == 2 && strings.EqualFold(strings.TrimSpace(pieces[0]), "q") {
-				parsed, err := strconv.ParseFloat(strings.Trim(strings.TrimSpace(pieces[1]), "\""), 64)
-				if err != nil || parsed < 0 || parsed > 1 {
-					quality = 0
-				} else {
-					quality = parsed
+			name, value, ok := strings.Cut(strings.TrimSpace(parameter), "=")
+			if ok && strings.EqualFold(strings.TrimSpace(name), "q") {
+				q, err := strconv.ParseFloat(strings.Trim(strings.TrimSpace(value), "\""), 64)
+				if err != nil || !(q >= 0 && q <= 1) {
+					q = 0
 				}
+				candidate.quality = q
 			}
 		}
-		format := responseFormatNone
-		specificity := 0
-		switch mimeType {
-		case "application/json":
-			format, specificity = responseFormatJSON, 2
-		case "application/atom+xml":
-			format, specificity = responseFormatAtom, 2
-		case "application/*", "*/*":
-			specificity = 1
-			// Wildcards preserve the library's JSON default.
-			format = responseFormatJSON
+		if matchesJSON && prefer(candidate, jsonMatch) {
+			jsonMatch = candidate
 		}
-		if format != responseFormatNone && quality > 0 &&
-			(quality > bestQuality || quality == bestQuality && specificity > bestSpecificity) {
-			bestFormat, bestQuality, bestSpecificity = format, quality, specificity
+		if matchesAtom && prefer(candidate, atomMatch) {
+			atomMatch = candidate
 		}
 	}
-	return bestFormat
+
+	if atomMatch.quality > 0 && (atomMatch.quality > jsonMatch.quality ||
+		atomMatch.quality == jsonMatch.quality && (atomMatch.specificity > jsonMatch.specificity ||
+			atomMatch.specificity == jsonMatch.specificity && atomMatch.order < jsonMatch.order)) {
+		return responseFormatAtom
+	}
+	if jsonMatch.quality > 0 {
+		return responseFormatJSON
+	}
+	return responseFormatNone
 }
 
 // IsAcceptableFormat checks if the requested format via Accept header or $format is supported
