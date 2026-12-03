@@ -36,6 +36,30 @@ request payload version (`OData-Version`) and maximum response version are
 negotiated separately. Some features vary by backend; use the
 [database support matrix](../README.md#supported-databases).
 
+## Upgrading from v0.12.0
+
+- **Go toolchain:** the minimum is Go 1.26 (was Go 1.25).
+- **Read hooks:** migrate legacy `ReadHook` methods to the documented
+  `ReadHookGeneric` methods. They have different names and the before-read
+  methods no longer return GORM scopes. For row-level access restrictions,
+  use an [authorization policy](authorization.md) implementing
+  `QueryFilterProvider`, and verify that the policy is registered. Legacy
+  methods can still compile on an entity even when the upgraded service no
+  longer calls them. Before deploying, explicitly retest tenant isolation
+  and response redaction if either depended on read hooks.
+- **SQLite:** call `github.com/nlstn/go-odata/sqlite.Configure(db)` explicitly
+  to retain library-provided SQLite function and pragma setup. See the
+  [README quickstart](../README.md#quick-start).
+- **Schema versioning:** `Service.SetSchemaVersion` now returns an error.
+  Handle it at initialization; any interface or method value with the old
+  signature must be updated.
+- **Removed helpers:** `TransactionFromContext` and the unused
+  `ObservabilityConfig.EnableQueryOptionTracing` field are no longer public.
+  Code relying on transaction access should be reviewed before upgrading
+  rather than silently moved outside its transaction. The reflection and
+  binding helpers in `actions` were made internal; define actions through the
+  documented [operation registration API](actions-and-functions.md).
+
 ## Release candidate checks
 
 - Review the exported API and documented behavior against the last stable
