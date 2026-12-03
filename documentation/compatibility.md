@@ -1,0 +1,52 @@
+# Stability and compatibility
+
+## Public API for 1.x
+
+The compatibility policy starts with the first 1.x release. The public contract
+covers the documented Go packages and extension points used by applications:
+
+- Service construction and configuration, HTTP mounting, and shutdown.
+- Entity registration and mapping, documented `odata` struct tags, entity keys,
+  singletons, virtual entities, and dynamic entities.
+- Authorization policies and filters, lifecycle and read hooks, and handler
+  overrides. Review changes to when hooks run and which context or data they
+  receive, not just changes to the Go signatures.
+- Documented action and function registration, metadata and annotation APIs, and
+  SQLite helpers exposed to applications.
+
+Prefer additive changes within 1.x. Deprecate public APIs before removing them
+in a new major version. Internal packages, reference servers, test fixtures,
+and undocumented implementation details are not public extension points.
+
+Supported protocol behavior is also part of the compatibility review: check the
+default protocol version, documented entity addressing and response formats,
+and error status codes. Fixing behavior that contradicts the spec is not a
+reason to preserve the bug, but document changes that can affect consumers.
+
+## Protocol scope
+
+| Protocol version | What to expect |
+| --- | --- |
+| OData 4.0 | Negotiated when requested. See the external suite for the behavior exercised at 4.0. |
+| OData 4.01 | Default response version when the client does not send `OData-MaxVersion`. |
+| OData 4.02 | Opt-in with `OData-MaxVersion: 4.02`. Support is incremental; see the README for implemented features and known gaps. |
+
+The advertised version is not a claim of full specification conformance. The
+request payload version (`OData-Version`) and maximum response version are
+negotiated separately. Some features vary by backend; use the
+[database support matrix](../README.md#supported-databases).
+
+## Release candidate checks
+
+- Review the exported API and documented behavior against the last stable
+  published 0.x release. Record intentional changes and migration steps in
+  the release notes, including any toolchain minimum or default that changed.
+- From a fresh downstream Go module, install the exact candidate and run the
+  README quickstart; also upgrade a representative 0.x consumer without a
+  local `replace`. Exercise metadata, CRUD, and a query on SQLite and PostgreSQL.
+- Run the library checks and the pinned external compliance suite from that
+  candidate, using all databases in the support matrix. Review skipped
+  assertions; a skipped check is not a pass.
+- Block a release on unresolved authorization, data integrity, or regressions
+  in documented behavior. Optional OData features can be delivered later as
+  long as the limitation is explicit.
