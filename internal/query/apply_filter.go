@@ -1554,6 +1554,20 @@ func iso8601DurationToSecondsSQL(c, dialect string) string {
 		"ELSE NULL END"
 }
 
+// postgresTemporalComponent computes components of native timestamptz values
+// in UTC, matching their wire representation. Date, time, naive timestamps,
+// and custom string-backed values continue using their existing casts.
+// targetType is a SQL type constant chosen by the caller, never request input.
+func postgresTemporalComponent(column, targetType string) string {
+	value := fmt.Sprintf("NULLIF(CAST(%s AS TEXT), '')", column)
+	return fmt.Sprintf("(CASE WHEN %s THEN CAST((CAST(%s AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AS %s) ELSE CAST(%s AS %s) END)",
+		postgresIsTimestamptz(column), value, targetType, value, targetType)
+}
+
+func postgresIsTimestamptz(column string) string {
+	return fmt.Sprintf("pg_typeof(%s) = 'pg_catalog.timestamptz'::regtype", column)
+}
+
 // buildFunctionSQL generates SQL for a function expression
 func buildFunctionSQL(dialect string, op FilterOperator, columnName string, value interface{}) (string, []interface{}) {
 	switch op {
@@ -1696,8 +1710,7 @@ func buildFunctionSQL(dialect string, op FilterOperator, columnName string, valu
 	case OpYear:
 		switch dialect {
 		case "postgres":
-			// Normalize via TEXT first so this works for both temporal columns and string-backed values.
-			return fmt.Sprintf("(EXTRACT(YEAR FROM CAST(NULLIF(CAST(%s AS TEXT), '') AS TIMESTAMP))::INT)", columnName), nil
+			return fmt.Sprintf("(EXTRACT(YEAR FROM %s)::INT)", postgresTemporalComponent(columnName, "TIMESTAMP")), nil
 		case "sqlserver", "mssql":
 			return fmt.Sprintf("DATEPART(YEAR, TRY_CONVERT(datetime2, %s))", columnName), nil
 		case "mysql", "mariadb":
@@ -1709,8 +1722,7 @@ func buildFunctionSQL(dialect string, op FilterOperator, columnName string, valu
 	case OpMonth:
 		switch dialect {
 		case "postgres":
-			// Normalize via TEXT first so this works for both temporal columns and string-backed values.
-			return fmt.Sprintf("(EXTRACT(MONTH FROM CAST(NULLIF(CAST(%s AS TEXT), '') AS TIMESTAMP))::INT)", columnName), nil
+			return fmt.Sprintf("(EXTRACT(MONTH FROM %s)::INT)", postgresTemporalComponent(columnName, "TIMESTAMP")), nil
 		case "sqlserver", "mssql":
 			return fmt.Sprintf("DATEPART(MONTH, TRY_CONVERT(datetime2, %s))", columnName), nil
 		case "mysql", "mariadb":
@@ -1722,8 +1734,7 @@ func buildFunctionSQL(dialect string, op FilterOperator, columnName string, valu
 	case OpDay:
 		switch dialect {
 		case "postgres":
-			// Normalize via TEXT first so this works for both temporal columns and string-backed values.
-			return fmt.Sprintf("(EXTRACT(DAY FROM CAST(NULLIF(CAST(%s AS TEXT), '') AS TIMESTAMP))::INT)", columnName), nil
+			return fmt.Sprintf("(EXTRACT(DAY FROM %s)::INT)", postgresTemporalComponent(columnName, "TIMESTAMP")), nil
 		case "sqlserver", "mssql":
 			return fmt.Sprintf("DATEPART(DAY, TRY_CONVERT(datetime2, %s))", columnName), nil
 		case "mysql", "mariadb":
@@ -1735,8 +1746,7 @@ func buildFunctionSQL(dialect string, op FilterOperator, columnName string, valu
 	case OpHour:
 		switch dialect {
 		case "postgres":
-			// Normalize via TEXT first so this works for both temporal columns and string-backed values.
-			return fmt.Sprintf("(EXTRACT(HOUR FROM CAST(NULLIF(CAST(%s AS TEXT), '') AS TIME))::INT)", columnName), nil
+			return fmt.Sprintf("(EXTRACT(HOUR FROM %s)::INT)", postgresTemporalComponent(columnName, "TIME")), nil
 		case "sqlserver", "mssql":
 			return fmt.Sprintf("DATEPART(HOUR, TRY_CONVERT(time, %s))", columnName), nil
 		case "mysql", "mariadb":
@@ -1748,8 +1758,7 @@ func buildFunctionSQL(dialect string, op FilterOperator, columnName string, valu
 	case OpMinute:
 		switch dialect {
 		case "postgres":
-			// Normalize via TEXT first so this works for both temporal columns and string-backed values.
-			return fmt.Sprintf("(EXTRACT(MINUTE FROM CAST(NULLIF(CAST(%s AS TEXT), '') AS TIME))::INT)", columnName), nil
+			return fmt.Sprintf("(EXTRACT(MINUTE FROM %s)::INT)", postgresTemporalComponent(columnName, "TIME")), nil
 		case "sqlserver", "mssql":
 			return fmt.Sprintf("DATEPART(MINUTE, TRY_CONVERT(time, %s))", columnName), nil
 		case "mysql", "mariadb":
@@ -1761,8 +1770,7 @@ func buildFunctionSQL(dialect string, op FilterOperator, columnName string, valu
 	case OpSecond:
 		switch dialect {
 		case "postgres":
-			// Normalize via TEXT first so this works for both temporal columns and string-backed values.
-			return fmt.Sprintf("(EXTRACT(SECOND FROM CAST(NULLIF(CAST(%s AS TEXT), '') AS TIME))::INT)", columnName), nil
+			return fmt.Sprintf("(EXTRACT(SECOND FROM %s)::INT)", postgresTemporalComponent(columnName, "TIME")), nil
 		case "sqlserver", "mssql":
 			return fmt.Sprintf("DATEPART(SECOND, TRY_CONVERT(time, %s))", columnName), nil
 		case "mysql", "mariadb":
@@ -1774,8 +1782,7 @@ func buildFunctionSQL(dialect string, op FilterOperator, columnName string, valu
 	case OpDate:
 		switch dialect {
 		case "postgres":
-			// Normalize via TEXT first so this works for both temporal columns and string-backed values.
-			return fmt.Sprintf("(CAST(NULLIF(CAST(%s AS TEXT), '') AS DATE))", columnName), nil
+			return postgresTemporalComponent(columnName, "DATE"), nil
 		case "sqlserver", "mssql":
 			return fmt.Sprintf("CAST(TRY_CONVERT(date, %s) AS DATE)", columnName), nil
 		case "mysql", "mariadb":
@@ -1786,8 +1793,7 @@ func buildFunctionSQL(dialect string, op FilterOperator, columnName string, valu
 	case OpTime:
 		switch dialect {
 		case "postgres":
-			// Normalize via TEXT first so this works for both temporal columns and string-backed values.
-			return fmt.Sprintf("(CAST(NULLIF(CAST(%s AS TEXT), '') AS TIME))", columnName), nil
+			return postgresTemporalComponent(columnName, "TIME"), nil
 		case "sqlserver", "mssql":
 			return fmt.Sprintf("CAST(TRY_CONVERT(time, %s) AS TIME)", columnName), nil
 		case "mysql", "mariadb":
@@ -1810,7 +1816,7 @@ func buildFunctionSQL(dialect string, op FilterOperator, columnName string, valu
 		switch dialect {
 		case "postgres":
 			// Use a Go variable for the text-normalized cast to avoid duplicating the expression.
-			normalizedCast := fmt.Sprintf("CAST(NULLIF(CAST(%s AS TEXT), '') AS TIMESTAMP)", columnName)
+			normalizedCast := postgresTemporalComponent(columnName, "TIMESTAMP")
 			return fmt.Sprintf("(EXTRACT(SECOND FROM %s) - FLOOR(EXTRACT(SECOND FROM %s)))", normalizedCast, normalizedCast), nil
 		case "sqlserver", "mssql":
 			return fmt.Sprintf("(DATEPART(MICROSECOND, TRY_CONVERT(datetime2, %s)) / 1000000.0)", columnName), nil
@@ -1822,7 +1828,8 @@ func buildFunctionSQL(dialect string, op FilterOperator, columnName string, valu
 	case OpTotalOffsetMinutes:
 		switch dialect {
 		case "postgres":
-			return fmt.Sprintf("(EXTRACT(TIMEZONE FROM CAST(NULLIF(CAST(%s AS TEXT), '') AS TIMESTAMPTZ)) / 60)::INT", columnName), nil
+			return fmt.Sprintf("(CASE WHEN %s IS NULL THEN NULL WHEN %s THEN 0 ELSE (EXTRACT(TIMEZONE FROM CAST(NULLIF(CAST(%s AS TEXT), '') AS TIMESTAMPTZ)) / 60)::INT END)",
+				columnName, postgresIsTimestamptz(columnName), columnName), nil
 		case "sqlserver", "mssql":
 			return fmt.Sprintf("DATEPART(TZOFFSET, TRY_CONVERT(datetimeoffset, %s))", columnName), nil
 		default: // sqlite, mysql - timezone offset not natively stored; return 0

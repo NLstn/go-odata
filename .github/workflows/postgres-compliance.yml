@@ -65,6 +65,23 @@ jobs:
         timeout: 60
         suite-version: source
 
+    - name: Start PostgreSQL reference server with different session and process time zones
+      env:
+        TZ: UTC
+      run: |
+        nohup "$RUNNER_TEMP/complianceserver" -db postgres \
+          -dsn "postgresql://odata:odata_test@localhost:5432/odata_test?sslmode=disable&TimeZone=Europe/Berlin" \
+          -port 9091 > "$RUNNER_TEMP/server-non-utc.log" 2>&1 &
+        echo "Started non-UTC PostgreSQL session (pid $!)"
+
+    - name: Verify DateTimeOffset with a non-UTC PostgreSQL session
+      uses: NLstn/odata-compliance-suite@4b02c5316bbf1ae7aae6ac434fd6e174d051d208 # Offset-aware DateTimeOffset assertions (PR #103)
+      with:
+        server: http://localhost:9091
+        pattern: 11.3.2_filter_date_functions
+        timeout: 60
+        suite-version: source
+
     - name: Compliance server logs (on failure)
       if: failure()
-      run: cat "$RUNNER_TEMP/server.log" || true
+      run: cat "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/server-non-utc.log" || true
