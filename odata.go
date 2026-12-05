@@ -981,6 +981,9 @@ func (s *Service) RegisterEntity(entity interface{}, cacheConfigs ...EntityCache
 	if err != nil {
 		return fmt.Errorf("failed to analyze entity: %w", err)
 	}
+	if err := validateLegacyReadHooks(entityMetadata.EntityType); err != nil {
+		return err
+	}
 
 	if _, exists := s.entities[entityMetadata.EntitySetName]; exists {
 		return fmt.Errorf("entity set '%s' is already registered", entityMetadata.EntitySetName)
@@ -1111,6 +1114,9 @@ func (s *Service) RegisterSingleton(entity interface{}, singletonName string) er
 	if err != nil {
 		return fmt.Errorf("failed to analyze singleton: %w", err)
 	}
+	if err := validateLegacyReadHooks(singletonMetadata.EntityType); err != nil {
+		return err
+	}
 
 	if _, exists := s.entities[singletonName]; exists {
 		return fmt.Errorf("singleton '%s' is already registered", singletonName)
@@ -1205,6 +1211,9 @@ func (s *Service) RegisterVirtualEntity(entity interface{}) error {
 	entityMetadata, err := metadata.AnalyzeVirtualEntity(entity)
 	if err != nil {
 		return fmt.Errorf("failed to analyze virtual entity: %w", err)
+	}
+	if err := validateLegacyReadHooks(entityMetadata.EntityType); err != nil {
+		return err
 	}
 
 	if _, exists := s.entities[entityMetadata.EntitySetName]; exists {
