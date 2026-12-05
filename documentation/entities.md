@@ -755,3 +755,13 @@ In the JSON CSDL format (`$metadata` with `Accept: application/json`), the abstr
 - An abstract type must still define at least one key property (unless it is itself a derived type).
 - Concrete derived types set `IsAbstract() bool` to `false` (or omit the method entirely).
 - A type can be both abstract and a derived type by implementing both `IsAbstract()` and `ODataBaseType()`.
+
+## PostgreSQL DateTimeOffset properties
+
+For ordinary Go `time.Time` or `*time.Time` entity properties stored as PostgreSQL
+`timestamptz`, go-odata renders the instant in UTC and evaluates date and time
+components against UTC. This is independent of the PostgreSQL connection's
+`TimeZone` and the Go process's local time zone. PostgreSQL does not retain
+the input offset in a `timestamptz` column. Applications that need the original
+offset should store it separately. This normalization does not change properties
+mapped as `Edm.Date` or `Edm.TimeOfDay`, or custom GORM serializers.

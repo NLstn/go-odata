@@ -239,6 +239,8 @@ func (h *EntityHandler) writeEntityResponseWithETag(w http.ResponseWriter, r *ht
 		etagValue = etag.Generate(result, h.metadata)
 	}
 
+	result = h.postgresWireTimes(result, h.metadata)
+
 	// Handle Atom format
 	if response.IsAtomFormat(r) {
 		entityID := h.buildEntityIDFromResult(result, r)
