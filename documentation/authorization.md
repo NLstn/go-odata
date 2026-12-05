@@ -208,6 +208,12 @@ func (p *TenantPolicy) QueryFilter(
 
 The query filter is automatically applied to all collection queries and combined with user-specified filters using AND logic.
 
+A collection filter is not a substitute for authorization on entity keys.
+When migrating a legacy before-read scope that also protected single-entity
+reads, move the collection restriction to `QueryFilterProvider` and explicitly
+enforce ownership for keyed requests in `Authorize`. Test both a collection
+query and direct access by key with a different tenant.
+
 ### Per-Entity Authorization
 
 For scenarios where users have different roles per entity (e.g., club ownership, project membership):

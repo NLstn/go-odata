@@ -75,7 +75,7 @@ jobs:
         echo "Started non-UTC PostgreSQL session (pid $!)"
 
     - name: Verify DateTimeOffset with a non-UTC PostgreSQL session
-      uses: NLstn/odata-compliance-suite@4b02c5316bbf1ae7aae6ac434fd6e174d051d208 # Offset-aware DateTimeOffset assertions (PR #103)
+      uses: NLstn/odata-compliance-suite@498fcf5a4a19a54560345a6842e3ea1242109f23 # Offset-aware DateTimeOffset assertions (PR #103)
       with:
         server: http://localhost:9091
         pattern: 11.3.2_filter_date_functions

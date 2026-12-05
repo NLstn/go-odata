@@ -13,9 +13,9 @@ A Go library for building services that expose OData v4 APIs with automatic hand
 
 - **Broad OData v4 support** - CRUD, metadata, query options, batch requests, actions, functions, ETags, and change tracking
 - 🚀 **Simple API** - Define structs, register entities, and you're done
-- 🔍 **Rich querying** - Supports all OData query options ($filter, $select, $expand, etc.)
+- 🔍 **Rich querying** - Supports common OData query options, including $filter, $select, and $expand
 - 🌍 **Geospatial functions** - Query geographic data with geo.distance, geo.length, and geo.intersects
-- 💾 **GORM integration** - Works with any GORM-compatible database
+- 💾 **GORM integration** - Uses GORM; see the [database support matrix](#supported-databases)
 - 🔒 **Optimistic concurrency** - Built-in ETag support
 - 🧰 **Lifecycle & read hooks** - Inject business logic, tenant filters, and response redaction
 - 🎯 **Custom operations** - Easy registration of actions and functions
@@ -130,6 +130,7 @@ errors—invalid struct tags or duplicate entity names will cause `RegisterEntit
 - **[Geospatial Functions](documentation/geospatial.md)** - Query geographic data with spatial functions
 - **[Vocabulary Annotations](documentation/annotations.md)** - Add rich metadata annotations to entities and properties
 - **[Advanced Features](documentation/advanced-features.md)** - Singletons, ETags, lifecycle hooks, read hooks for tenant filtering or redaction, change tracking with delta tokens, and asynchronous processing
+- **[Stability and compatibility](documentation/compatibility.md)** - Public API scope, OData version support, and release checks
 - **[Testing](documentation/testing.md)** - Unit tests, compliance tests, and performance profiling
 
 ## Hooks: Inject Custom Logic
@@ -294,23 +295,22 @@ release notes before upgrading.
 
 ## Supported Databases
 
-The library works with any GORM-compatible database, but testing and active support vary by database:
+The regular reference compliance matrix exercises the following configurations.
+A green run covers the assertions executed for that configuration; it does not
+mean every feature is available on every database.
 
-- ✅ **SQLite** - Fully supported and tested in CI. All features work reliably. Includes native FTS (FTS3/4/5) for `$search`.
-- ✅ **PostgreSQL** - Fully supported and tested in CI (PostgreSQL 17). Includes native full-text search with `tsvector` and GIN indexes for `$search`.
-- ✅ **MariaDB** - Fully supported and tested in CI (MariaDB 11). `$search` falls back to in-memory filtering.
-- ✅ **MySQL** - Fully supported and tested in CI (MySQL 8). `$search` falls back to in-memory filtering.
-- ❓ **Other databases** (SQL Server, etc.) - Support is in progress and not covered by CI. `$search` falls back to in-memory filtering.
+| Database | CI configuration | `$search` |
+| --- | --- | --- |
+| SQLite | Reference server with the SQLite driver | Native full-text search when available |
+| PostgreSQL | PostgreSQL 17 | Native full-text search |
+| MySQL | MySQL 8 | In-memory fallback |
+| MariaDB | MariaDB 11 | In-memory fallback |
+| SQL Server | SQL Server 2022 | In-memory fallback |
 
-### Using Other Databases
-
-If you'd like to use a database that isn't listed above or encounter issues:
-
-1. Open an issue on [GitHub Issues](https://github.com/NLstn/go-odata/issues)
-2. Share your use case and any errors you encounter
-3. We'll work with you to add official support
-
-While the library is designed to work with any GORM-compatible database through GORM's abstraction layer, we focus our testing efforts on SQLite, PostgreSQL, MariaDB, and MySQL to ensure the best experience.
+Other GORM drivers are outside the regular verification matrix. Test the
+features you rely on before deploying to another database. See
+[Stability and compatibility](documentation/compatibility.md) for protocol
+and feature scope.
 
 ## Testing
 

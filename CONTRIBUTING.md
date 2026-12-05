@@ -24,7 +24,7 @@ go-odata is focused on providing a production-ready OData v4 server toolkit for 
 ### OData v4 Specification Compliance
 
 - **Correctness first**: We prioritize strict adherence to the [OData v4.01 specification](https://docs.oasis-open.org/odata/odata/v4.01/odata-v4.01-part1-protocol.html) over shortcuts or convenience
-- **100% compliance**: All features must implement the specification correctly, including edge cases and error handling
+- **Correctness for supported features**: Implement and verify the applicable specification rules, including errors and edge cases. New protocol features can ship incrementally; document unsupported functionality rather than implying full specification coverage.
 - **Validated behavior**: Protocol behavior is validated through comprehensive compliance tests
 
 ### Production Readiness
@@ -48,9 +48,9 @@ Before contributing, ensure you have the following installed:
 
 ### Required
 
-- **Go 1.24 or later**: This project requires Go 1.24.0+
+- **Go 1.26 or later**: Match the minimum Go version in `go.mod`.
   ```bash
-  go version  # Should show 1.24.0 or higher
+  go version  # Should show 1.26.0 or higher
   ```
 
 - **golangci-lint**: For code linting

@@ -731,20 +731,6 @@ func (s *Service) SetObservability(cfg ObservabilityConfig) error {
 	return nil
 }
 
-// ObservabilityState is the initialized observability runtime returned by
-// Service.Observability. It exposes the effective settings along with the
-// configured tracer and metrics instances.
-//
-// It is distinct from ObservabilityConfig, which is the input passed to
-// SetObservability; ObservabilityState is the resulting active configuration.
-type ObservabilityState = observability.Config
-
-// Observability returns the current observability configuration.
-// Returns nil if observability is not configured.
-func (s *Service) Observability() *ObservabilityState {
-	return s.observability
-}
-
 // ServerTimingMetric represents a Server-Timing metric that tracks the duration
 // of an operation for the Server-Timing HTTP response header.
 // Use StartServerTiming or StartServerTimingWithDesc to create metrics.
@@ -856,14 +842,14 @@ func (s *Service) EnableAsyncProcessing(cfg AsyncConfig) error {
 	return nil
 }
 
-// AsyncManager tracks asynchronous jobs for a service. It is returned by
-// Service.AsyncManager for testing and monitoring purposes.
-type AsyncManager = async.Manager
-
-// AsyncManager exposes the current async manager instance for testing and monitoring.
-// Returns nil if async processing has not been enabled.
-func (s *Service) AsyncManager() *AsyncManager {
-	return s.asyncManager
+// WaitForAsyncJobs waits for the asynchronous jobs known to the service when
+// the call begins. It does nothing when async processing is disabled. To
+// drain the service for maintenance, stop admitting new requests first.
+// Call this outside an asynchronous job, which would wait for itself.
+func (s *Service) WaitForAsyncJobs() {
+	if s.asyncManager != nil {
+		s.asyncManager.WaitForActiveJobs()
+	}
 }
 
 // AsyncMonitorPrefix returns the configured monitor path prefix.
@@ -995,6 +981,9 @@ func (s *Service) RegisterEntity(entity interface{}, cacheConfigs ...EntityCache
 	if err != nil {
 		return fmt.Errorf("failed to analyze entity: %w", err)
 	}
+	if err := validateLegacyReadHooks(entityMetadata.EntityType); err != nil {
+		return err
+	}
 
 	if _, exists := s.entities[entityMetadata.EntitySetName]; exists {
 		return fmt.Errorf("entity set '%s' is already registered", entityMetadata.EntitySetName)
@@ -1125,6 +1114,9 @@ func (s *Service) RegisterSingleton(entity interface{}, singletonName string) er
 	if err != nil {
 		return fmt.Errorf("failed to analyze singleton: %w", err)
 	}
+	if err := validateLegacyReadHooks(singletonMetadata.EntityType); err != nil {
+		return err
+	}
 
 	if _, exists := s.entities[singletonName]; exists {
 		return fmt.Errorf("singleton '%s' is already registered", singletonName)
@@ -1219,6 +1211,9 @@ func (s *Service) RegisterVirtualEntity(entity interface{}) error {
 	entityMetadata, err := metadata.AnalyzeVirtualEntity(entity)
 	if err != nil {
 		return fmt.Errorf("failed to analyze virtual entity: %w", err)
+	}
+	if err := validateLegacyReadHooks(entityMetadata.EntityType); err != nil {
+		return err
 	}
 
 	if _, exists := s.entities[entityMetadata.EntitySetName]; exists {
