@@ -427,16 +427,18 @@ func writeInt(buf *bytes.Buffer, v int64) {
 	var b [20]byte // max int64 is 19 digits + sign
 	i := len(b)
 	neg := v < 0
+	magnitude := uint64(v)
 	if neg {
-		v = -v
+		// Unsigned negation can represent abs(math.MinInt64).
+		magnitude = -magnitude
 	}
-	for v >= 10 {
+	for magnitude >= 10 {
 		i--
-		b[i] = byte('0' + v%10)
-		v /= 10
+		b[i] = byte('0' + magnitude%10)
+		magnitude /= 10
 	}
 	i--
-	b[i] = byte('0' + v)
+	b[i] = byte('0' + magnitude)
 	if neg {
 		i--
 		b[i] = '-'
