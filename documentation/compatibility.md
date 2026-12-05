@@ -42,8 +42,9 @@ negotiated separately. Some features vary by backend; use the
 - **Read hooks:** migrate legacy `ReadHook` methods to the documented
   `ReadHookGeneric` methods. They have different names and the before-read
   methods no longer return GORM scopes. For row-level access restrictions,
-  use an [authorization policy](authorization.md) implementing
-  `QueryFilterProvider`, and verify that the policy is registered. Legacy
+  use an [authorization policy](authorization.md): implement `QueryFilterProvider`
+  for collection reads and `Authorize` for access by entity key. Verify both
+  paths and that the policy is registered. Legacy
   methods can still compile on an entity even when the upgraded service no
   longer calls them. Before deploying, explicitly retest tenant isolation
   and response redaction if either depended on read hooks.
@@ -53,6 +54,11 @@ negotiated separately. Some features vary by backend; use the
 - **Schema versioning:** `Service.SetSchemaVersion` now returns an error.
   Handle it at initialization; any interface or method value with the old
   signature must be updated.
+- **Async and observability:** the `AsyncManager()` and `Observability()`
+  getters and their runtime type aliases are no longer public. For maintenance,
+  stop admitting new requests before calling `WaitForAsyncJobs()`. Use the
+  HTTP monitor URL for job status and `Service.Close()` for shutdown. Retain the
+  `ObservabilityConfig` and providers passed to `SetObservability` in your app.
 - **Removed helpers:** `TransactionFromContext` and the unused
   `ObservabilityConfig.EnableQueryOptionTracing` field are no longer public.
   Code relying on transaction access should be reviewed before upgrading
@@ -68,6 +74,8 @@ negotiated separately. Some features vary by backend; use the
 - From a fresh downstream Go module, install the exact candidate and run the
   README quickstart; also upgrade a representative 0.x consumer without a
   local `replace`. Exercise metadata, CRUD, and a query on SQLite and PostgreSQL.
+  Run the [downstream upgrade scenario](../test/v1_upgrade_contract_test.go)
+  for collection scoping, keyed authorization, redaction, and batch rollback.
 - Run the library checks and the pinned external compliance suite from that
   candidate, using all databases in the support matrix. Review skipped
   assertions; a skipped check is not a pass.
