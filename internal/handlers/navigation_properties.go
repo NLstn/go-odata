@@ -507,6 +507,7 @@ func (h *EntityHandler) createNavWriteResponse(w http.ResponseWriter, r *http.Re
 			return nil
 		}
 
+		results = h.postgresWireTimes(results, targetMetadata)
 		if err := response.WriteODataCollectionWithSelect(w, r, navigationPath, results, totalCount, nextLink, queryOptions.Select); err != nil {
 			h.logger.Error("Error writing navigation property collection", "error", err)
 		}
@@ -642,6 +643,7 @@ func (h *EntityHandler) handleNavigationCollectionItem(w http.ResponseWriter, r 
 	// within that collection (OData v4.0 Part 2 §4.11), so the response must be a single-entity
 	// object rather than a collection wrapped in "value": [...].
 	navigationPath := fmt.Sprintf("%s(%s)/%s(%s)", h.metadata.EntitySetName, entityKey, navProp.JsonName, targetKey)
+	targetEntity = h.postgresWireTimes(targetEntity, targetMetadata)
 	targetAdapter := newMetadataAdapter(targetMetadata, h.namespaceOrDefault())
 	if err := response.WriteODataEntityFromNavigationPath(w, r, navigationPath, targetMetadata.EntitySetName, targetEntity, targetAdapter, targetMetadata); err != nil {
 		h.logger.Error("Error writing navigation property entity", "error", err)
@@ -833,7 +835,7 @@ func (h *EntityHandler) writeNavigationResponse(w http.ResponseWriter, r *http.R
 
 // writeNavigationCollection writes a collection navigation property response
 func (h *EntityHandler) writeNavigationCollection(w http.ResponseWriter, r *http.Request, entityKey string, navProp *metadata.PropertyMetadata, navFieldValue reflect.Value) {
-	navData := navFieldValue.Interface()
+	navData := h.postgresNavigationWireTimes(navFieldValue.Interface(), navProp)
 	// Build the navigation path according to OData V4 spec: EntitySet(key)/NavigationProperty
 	navigationPath := fmt.Sprintf(ODataEntityKeyFormat, h.metadata.EntitySetName, entityKey)
 	navigationPath = fmt.Sprintf("%s/%s", navigationPath, navProp.JsonName)
@@ -844,7 +846,7 @@ func (h *EntityHandler) writeNavigationCollection(w http.ResponseWriter, r *http
 
 // writeSingleNavigationEntity writes a single navigation property entity response
 func (h *EntityHandler) writeSingleNavigationEntity(w http.ResponseWriter, r *http.Request, entityKey string, navProp *metadata.PropertyMetadata, navFieldValue reflect.Value) {
-	navData := navFieldValue.Interface()
+	navData := h.postgresNavigationWireTimes(navFieldValue.Interface(), navProp)
 	navValue := reflect.ValueOf(navData)
 
 	// Handle pointer and check for nil

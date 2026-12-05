@@ -51,6 +51,10 @@ func (h *EntityHandler) handleGetStructuralProperty(w http.ResponseWriter, r *ht
 		return // Error already written
 	}
 
+	if h.usesPostgresWireTime() {
+		fieldValue = postgresWireDateTime(fieldValue, prop)
+	}
+
 	// Write response
 	if isValue {
 		h.writeRawPropertyValue(w, r, prop, fieldValue)
