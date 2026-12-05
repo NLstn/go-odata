@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/nlstn/go-odata/internal/metadata"
@@ -18,6 +19,7 @@ type SingletonTestSettings struct {
 	Theme       string `json:"Theme"`
 	Language    string `json:"Language"`
 	MaxPageSize int    `json:"MaxPageSize"`
+	LargeNumber int64  `json:"LargeNumber"`
 	Version     int    `json:"Version" odata:"etag"`
 }
 
@@ -492,5 +494,36 @@ func TestHandleSingleton_DisabledMethod(t *testing.T) {
 
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("Status = %v, want %v", w.Code, http.StatusMethodNotAllowed)
+	}
+}
+
+// The external reference singleton has no Int64 property; verify this wrapper
+// with its own model through the HTTP handler as well as a database re-read.
+func TestSingletonWritesPreserveInt64(t *testing.T) {
+	handler, db := setupSingletonHandler(t)
+	if err := db.Create(&SingletonTestSettings{ID: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		method, body string
+		want         int64
+	}{
+		{http.MethodPatch, `{"LargeNumber":9007199254740993}`, 9007199254740993},
+		{http.MethodPut, `{"ID":1,"LargeNumber":-9223372036854775808}`, -9223372036854775808},
+	} {
+		req := httptest.NewRequest(tc.method, "/Settings", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.HandleSingleton(w, req)
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("%s: got %d: %s", tc.method, w.Code, w.Body)
+		}
+		var row SingletonTestSettings
+		if err := db.First(&row, 1).Error; err != nil {
+			t.Fatal(err)
+		}
+		if row.LargeNumber != tc.want {
+			t.Fatalf("%s: stored %d, want %d", tc.method, row.LargeNumber, tc.want)
+		}
 	}
 }

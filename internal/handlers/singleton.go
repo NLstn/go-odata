@@ -128,13 +128,8 @@ func (h *EntityHandler) handlePatchSingleton(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Parse the update data from request body
-	var updateData map[string]interface{}
-	if err := json.NewDecoder(r.Body).Decode(&updateData); err != nil {
-		if writeErr := response.WriteError(w, r, http.StatusBadRequest, ErrMsgInvalidRequestBody,
-			fmt.Sprintf(ErrDetailFailedToParseJSON, err.Error())); writeErr != nil {
-			h.logger.Error("Error writing error response", "error", writeErr)
-		}
+	updateData, err := h.parsePatchRequestBody(r, w)
+	if err != nil {
 		return
 	}
 
@@ -205,7 +200,13 @@ func (h *EntityHandler) handlePutSingleton(w http.ResponseWriter, r *http.Reques
 	// decodeBinaryPropertiesInPlace) before being unmarshaled into the
 	// strongly-typed entity struct.
 	var newEntityData map[string]interface{}
-	if err := json.NewDecoder(r.Body).Decode(&newEntityData); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	decoder.UseNumber()
+	err = decoder.Decode(&newEntityData)
+	if err == nil {
+		err = normalizeWriteNumbers(newEntityData, h.metadata, false)
+	}
+	if err != nil {
 		if writeErr := response.WriteError(w, r, http.StatusBadRequest, ErrMsgInvalidRequestBody,
 			fmt.Sprintf(ErrDetailFailedToParseJSON, err.Error())); writeErr != nil {
 			h.logger.Error("Error writing error response", "error", writeErr)
