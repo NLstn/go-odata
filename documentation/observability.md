@@ -502,10 +502,12 @@ type ObservabilityConfig struct {
 ```go
 // SetObservability configures OpenTelemetry-based observability.
 func (s *Service) SetObservability(cfg ObservabilityConfig) error
-
-// Observability returns the current observability configuration.
-func (s *Service) Observability() *observability.Config
 ```
+
+For upgrades from v0.x, retain your application's `ObservabilityConfig` and
+the OpenTelemetry providers that you pass to `SetObservability` instead of
+accessing the internal runtime through the removed `Service.Observability()`
+getter or `ObservabilityState` alias.
 
 ## See Also
 
