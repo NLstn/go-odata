@@ -45,8 +45,8 @@ func TestSetLogger(t *testing.T) {
 	// Service should still work with default logger
 }
 
-// TestSetObservabilityAndObservability verifies observability configuration
-func TestSetObservabilityAndObservability(t *testing.T) {
+// TestSetObservability verifies observability configuration
+func TestSetObservability(t *testing.T) {
 	db := setupTestDB(t)
 	service, err := NewService(db)
 	if err != nil {
@@ -54,7 +54,7 @@ func TestSetObservabilityAndObservability(t *testing.T) {
 	}
 
 	// Initially no observability configured
-	if service.Observability() != nil {
+	if service.observability != nil {
 		t.Error("Expected observability to be nil initially")
 	}
 
@@ -75,7 +75,7 @@ func TestSetObservabilityAndObservability(t *testing.T) {
 	}
 
 	// Verify observability was configured
-	obs := service.Observability()
+	obs := service.observability
 	if obs == nil {
 		t.Fatal("Expected observability to be configured")
 	}
@@ -121,7 +121,7 @@ func TestEnableAsyncProcessing(t *testing.T) {
 	}
 
 	// Initially no async manager
-	if service.AsyncManager() != nil {
+	if service.asyncManager != nil {
 		t.Error("Expected no async manager initially")
 	}
 
@@ -137,7 +137,7 @@ func TestEnableAsyncProcessing(t *testing.T) {
 	}
 
 	// Verify async manager was created
-	if service.AsyncManager() == nil {
+	if service.asyncManager == nil {
 		t.Error("Expected async manager to be created")
 	}
 
@@ -242,7 +242,7 @@ func TestClose(t *testing.T) {
 		t.Fatalf("Failed to enable async: %v", err)
 	}
 
-	if service.AsyncManager() == nil {
+	if service.asyncManager == nil {
 		t.Fatal("Expected async manager to be set")
 	}
 
@@ -253,7 +253,7 @@ func TestClose(t *testing.T) {
 	}
 
 	// Verify async manager was cleaned up
-	if service.AsyncManager() != nil {
+	if service.asyncManager != nil {
 		t.Error("Expected async manager to be nil after close")
 	}
 

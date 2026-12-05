@@ -859,7 +859,12 @@ The development and performance sample servers ship with an `APIKeys` entity tha
 
 ## Asynchronous Processing
 
-`go-odata` can run long-running requests asynchronously when clients send `Prefer: respond-async`. Enable it with `Service.EnableAsyncProcessing` and provide a monitor prefix (defaults to `/$async/jobs/`). The helper returns an error because the async manager now persists job state using GORM. The library writes to a reserved `_odata_async_jobs` table so application models remain untouched and finished jobs can be monitored even after a manager restart.
+`go-odata` can run long-running requests asynchronously when clients send `Prefer: respond-async`. Enable it with `Service.EnableAsyncProcessing` and provide a monitor prefix (defaults to `/$async/jobs/`). The helper returns an error because the async manager now persists job state using GORM. The library writes to a reserved `_odata_async_jobs` table so application models remain untouched and finished jobs can be monitored even after a manager restart. For service maintenance, stop admitting new requests
+and call `Service.WaitForAsyncJobs()` from outside an async job before changing
+its backing resources. This replaces `AsyncManager().WaitForActiveJobs()`;
+the concrete `AsyncManager` getter and type alias are no longer public.
+Continue to use the HTTP monitor URL for job status and `Service.Close()`
+for service shutdown.
 
 ```go
 if err := service.EnableAsyncProcessing(odata.AsyncConfig{
