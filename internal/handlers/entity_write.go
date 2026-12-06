@@ -462,7 +462,17 @@ func (h *EntityHandler) handlePutEntity(w http.ResponseWriter, r *http.Request, 
 		// decodeBinaryPropertiesInPlace) before being unmarshaled into the
 		// strongly-typed entity struct.
 		var replacementData map[string]interface{}
-		if err := json.NewDecoder(r.Body).Decode(&replacementData); err != nil {
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&replacementData); err != nil {
+			if writeErr := response.WriteError(w, r, http.StatusBadRequest, ErrMsgInvalidRequestBody,
+				fmt.Sprintf(ErrDetailFailedToParseJSON, err.Error())); writeErr != nil {
+				h.logger.Error("Error writing error response", "error", writeErr)
+			}
+			return newTransactionHandledError(err)
+		}
+
+		if err := normalizeWriteNumbers(replacementData, h.metadata, false); err != nil {
 			if writeErr := response.WriteError(w, r, http.StatusBadRequest, ErrMsgInvalidRequestBody,
 				fmt.Sprintf(ErrDetailFailedToParseJSON, err.Error())); writeErr != nil {
 				h.logger.Error("Error writing error response", "error", writeErr)
@@ -656,7 +666,13 @@ func (h *EntityHandler) preserveTimestampFields(source, destination interface{})
 // parsePatchRequestBody parses the JSON request body for PATCH operations
 func (h *EntityHandler) parsePatchRequestBody(r *http.Request, w http.ResponseWriter) (map[string]interface{}, error) {
 	var updateData map[string]interface{}
-	if err := json.NewDecoder(r.Body).Decode(&updateData); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	decoder.UseNumber()
+	err := decoder.Decode(&updateData)
+	if err == nil {
+		err = normalizeWriteNumbers(updateData, h.metadata, true)
+	}
+	if err != nil {
 		if writeErr := response.WriteError(w, r, http.StatusBadRequest, ErrMsgInvalidRequestBody,
 			fmt.Sprintf(ErrDetailFailedToParseJSON, err.Error())); writeErr != nil {
 			h.logger.Error("Error writing error response", "error", writeErr)
