@@ -77,7 +77,15 @@ func (h *EntityHandler) handlePostEntityWithNavigation(w http.ResponseWriter, r 
 	pref := preference.ParsePrefer(r)
 
 	var requestData map[string]interface{}
-	if err := json.NewDecoder(r.Body).Decode(&requestData); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	decoder.UseNumber()
+	if err := decoder.Decode(&requestData); err != nil {
+		WriteError(w, r, http.StatusBadRequest, ErrMsgInvalidRequestBody,
+			fmt.Sprintf(ErrDetailFailedToParseJSON, err.Error()))
+		return
+	}
+
+	if err := normalizeWriteNumbers(requestData, h.metadata, false); err != nil {
 		WriteError(w, r, http.StatusBadRequest, ErrMsgInvalidRequestBody,
 			fmt.Sprintf(ErrDetailFailedToParseJSON, err.Error()))
 		return
