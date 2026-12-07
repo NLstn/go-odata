@@ -3,122 +3,125 @@
 [![CI](https://github.com/NLstn/go-odata/actions/workflows/ci.yml/badge.svg)](https://github.com/NLstn/go-odata/actions/workflows/ci.yml)
 [![Go Report Card](https://goreportcard.com/badge/github.com/nlstn/go-odata)](https://goreportcard.com/report/github.com/nlstn/go-odata)
 
-A Go library for building services that expose OData v4 APIs with automatic handling of OData protocol logic.
+A Go library for exposing GORM-backed models as OData services. Register your
+Go structs and serve them through `net/http`; go-odata handles metadata, CRUD,
+and queries such as `$filter`, `$select`, and `$expand`.
 
-## Overview
-
-`go-odata` allows you to define Go structs representing entities and automatically handles the necessary OData protocol logic, making it easy to build OData-compliant APIs.
-
-### Key Features
-
-- **Broad OData v4 support** - CRUD, metadata, query options, batch requests, actions, functions, ETags, and change tracking
-- 🚀 **Simple API** - Define structs, register entities, and you're done
-- 🔍 **Rich querying** - Supports common OData query options, including $filter, $select, and $expand
-- 🌍 **Geospatial functions** - Query geographic data with geo.distance, geo.length, and geo.intersects
-- 💾 **GORM integration** - Uses GORM; see the [database support matrix](#supported-databases)
-- 🔒 **Optimistic concurrency** - Built-in ETag support
-- 🧰 **Lifecycle & read hooks** - Inject business logic, tenant filters, and response redaction
-- 🎯 **Custom operations** - Easy registration of actions and functions
-- 🔐 **HTTP method restrictions** - Easily disable HTTP methods (POST, DELETE, etc.) for specific entities
-- 📊 **Data aggregation** - Supports $apply transformations
-- **Protocol-focused testing** - Unit and integration coverage plus an external black-box OData compliance suite
-- 🔑 **Server-side key generation** - Validate directives during metadata analysis and plug in custom generators
-- 🌐 **Virtual entities** - Expose data from external APIs without database backing
-- 🛣️ **Custom base paths** - Mount your OData service at any path (e.g., `/api/odata`) with automatic URL generation
-- 📝 **Vocabulary annotations** - Add OData vocabulary annotations to entities and properties for rich metadata
-
-### OData v4 Specification
-
-The service negotiates OData 4.0, 4.01, and
-[4.02](https://docs.oasis-open.org/odata/odata/v4.02/cs01/part1-protocol/odata-v4.02-cs01-part1-protocol.html).
-Send `OData-MaxVersion: 4.02` to opt in to 4.02 responses. Requests without a
-version cap still receive 4.01 responses. If a request has a payload, use
-`OData-Version` to specify its format independently.
-
-4.02 support includes XML and JSON CSDL negotiation, canonical property context
-URLs, `$select=$key`, empty expands, `matchesPattern` flags with database-specific
-regex behavior, and the new query-body, JSON batch, and ordered delta rules. Full 4.02
-conformance still requires work on features such as delta update payloads,
-upserts through non-containment navigation, and expanded operation expressions.
-Run the external compliance suite against your database to verify the features
-your service relies on.
+**Before you adopt it:** go-odata uses GORM. The
+[reference CI matrix](#supported-databases) covers SQLite, PostgreSQL, MySQL,
+MariaDB, and SQL Server. OData 4.01 is the default, 4.0 can be requested, and 4.02
+is opt-in with [partial coverage](#odata-v4-specification).
 
 ## Installation
 
 ```bash
-go get github.com/nlstn/go-odata
+go get github.com/nlstn/go-odata@v1.0.0
 ```
 
 ## Quick Start
+
+You'll need Go 1.26 or later and a C compiler for the SQLite driver. This example
+keeps its data in memory and listens only on localhost.
+
+```bash
+mkdir go-odata-demo
+cd go-odata-demo
+go mod init example.com/go-odata-demo
+go get github.com/nlstn/go-odata@v1.0.0 gorm.io/driver/sqlite@v1.6.0
+```
+
+Save as `main.go`:
 
 ```go
 package main
 
 import (
-    "log"
-    "net/http"
+	"log"
+	"net/http"
 
-    "github.com/nlstn/go-odata"
-    odatasqlite "github.com/nlstn/go-odata/sqlite"
-    gormsqlite "gorm.io/driver/sqlite"
-    "gorm.io/gorm"
+	odata "github.com/nlstn/go-odata"
+	odatasqlite "github.com/nlstn/go-odata/sqlite"
+	gormsqlite "gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 type Product struct {
-    ID          uint    `json:"ID" gorm:"primaryKey" odata:"key"`
-    Name        string  `json:"Name" gorm:"not null" odata:"required"`
-    Description string  `json:"Description"`
-    Price       float64 `json:"Price" gorm:"not null"`
-    Category    string  `json:"Category" gorm:"not null"`
+	ID    uint    `json:"ID" gorm:"primaryKey" odata:"key"`
+	Name  string  `json:"Name" gorm:"not null" odata:"required"`
+	Price float64 `json:"Price" gorm:"not null"`
 }
 
 func main() {
-    // Initialize database
-    db, err := gorm.Open(gormsqlite.Open("test.db"), &gorm.Config{})
-    if err != nil {
-        log.Fatal(err)
-    }
-    if err := odatasqlite.Configure(db); err != nil {
-        log.Fatal(err)
-    }
-    
-    // Auto-migrate
-    db.AutoMigrate(&Product{})
-    
-    // Create some sample data
-    db.Create(&Product{Name: "Laptop", Price: 999.99, Category: "Electronics"})
-    
-    // Initialize OData service
-    service, err := odata.NewService(db)
-    if err != nil {
-        log.Fatal(err)
-    }
-    
-    // Register entity
-    if err := service.RegisterEntity(&Product{}); err != nil {
-        log.Fatal(err)
-    }
-    
-    // Optional: Set a base path for the service
-    // service.SetBasePath("/api/odata")
-    
-    // Create HTTP mux and register the OData service as a handler
-    mux := http.NewServeMux()
-    mux.Handle("/", service)
-    
-    // Start server
-    log.Println("Starting OData service on :8080")
-    log.Fatal(http.ListenAndServe(":8080", mux))
+	db, err := gorm.Open(gormsqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := odatasqlite.Configure(db); err != nil {
+		log.Fatal(err)
+	}
+	if err := db.AutoMigrate(&Product{}); err != nil {
+		log.Fatal(err)
+	}
+	if err := db.Create(&Product{Name: "Laptop", Price: 999.99}).Error; err != nil {
+		log.Fatal(err)
+	}
+
+	service, err := odata.NewService(db)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := service.RegisterEntity(&Product{}); err != nil {
+		log.Fatal(err)
+	}
+
+	log.Fatal(http.ListenAndServe("127.0.0.1:8080", service))
 }
 ```
 
-`go-odata` core does not import a concrete database driver. SQLite applications
-should call `sqlite.Configure` explicitly to enable case-sensitive OData string
-filters and the `matchesPattern` function. The SQLite adapter pins the connection
-pool to one connection because SQLite functions and pragmas are connection-local.
+Run it:
 
-This creates a fully functional OData v4 service accessible at `http://localhost:8080`. Make sure to surface registration
-errors—invalid struct tags or duplicate entity names will cause `RegisterEntity` to fail and should be addressed immediately.
+```bash
+CGO_ENABLED=1 go run -tags fts5 .
+```
+
+In another terminal:
+
+```bash
+curl -fsS 'http://127.0.0.1:8080/Products?$select=ID,Name,Price&$top=1'
+```
+
+Expected response (formatted for readability):
+
+```json
+{
+  "@odata.context": "http://127.0.0.1:8080/$metadata#Products(ID,Name,Price)",
+  "value": [
+    {
+      "@odata.id": "http://127.0.0.1:8080/Products(1)",
+      "ID": 1,
+      "Name": "Laptop",
+      "Price": 999.99
+    }
+  ]
+}
+```
+
+The service document is at `/` and the model is at `/$metadata`. The
+[full tutorial](documentation/tutorial.md) covers relationships, hooks,
+and custom operations.
+
+### OData v4 Specification
+
+Use `OData-MaxVersion` to cap the response at 4.0, 4.01, or 4.02. Without it,
+the service responds with 4.01. Use `OData-Version` to identify a request payload's
+version separately.
+
+[OData 4.02](https://docs.oasis-open.org/odata/odata/v4.02/odata-v4.02-part1-protocol.html) support is incremental. Examples implemented include JSON batch, query
+bodies, `$select=$key`, and ordered delta responses. Delta update payloads,
+upserts through non-containment navigation, and expanded operation expressions
+are still incomplete. See the [1.x compatibility policy](documentation/compatibility.md)
+and [release verification](https://github.com/NLstn/go-odata/issues/983) for the
+support contract and tests behind the release.
 
 ## Documentation
 
@@ -237,56 +240,10 @@ Supported OData v4 query options include:
 
 See the [OData v4 specification](https://docs.oasis-open.org/odata/odata/v4.01/odata-v4.01-part1-protocol.html) for complete protocol details.
 
-## Example Responses
-
-### Service Document (`GET /`)
-```json
-{
-  "@odata.context": "http://localhost:8080/$metadata",
-  "value": [
-    {
-      "kind": "EntitySet",
-      "name": "Products", 
-      "url": "Products"
-    }
-  ]
-}
-```
-
-### Entity Collection (`GET /Products`)
-```json
-{
-  "@odata.context": "http://localhost:8080/$metadata#Products",
-  "value": [
-    {
-      "ID": 1,
-      "Name": "Laptop",
-      "Description": "High-performance laptop",
-      "Price": 999.99,
-      "Category": "Electronics"
-    }
-  ]
-}
-```
-
-### Individual Entity (`GET /Products(1)`)
-```json
-{
-  "@odata.context": "http://localhost:8080/$metadata#Products/$entity",
-  "ID": 1,
-  "Name": "Laptop",
-  "Description": "High-performance laptop",
-  "Price": 999.99,
-  "Category": "Electronics"
-}
-```
-
 ## Versioning
 
 This project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
-The current `v0.x` releases are pre-1.0, so the public API can still evolve between
-minor releases. Pin the library version used by production applications and review
-release notes before upgrading.
+The documented public API is covered by the [1.x compatibility policy](documentation/compatibility.md). Pin the version used by your application and review the [release notes](https://github.com/NLstn/go-odata/releases) before upgrading.
 
 ## Requirements
 
@@ -322,7 +279,7 @@ go test ./...
 
 # Run all compliance tests
 # 1. Start the reference server (in one terminal)
-go run ./cmd/complianceserver -db sqlite        # serves on http://localhost:9090
+(cd cmd/complianceserver && go run . -db sqlite) # serves on http://localhost:9090
 
 # 2. Run the external compliance suite against it (in another terminal)
 go run github.com/nlstn/odata-compliance-suite@latest -server http://localhost:9090
@@ -343,12 +300,12 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 1. Run all unit tests: `go test ./...`
 2. Run tests with race detection: `go test -race ./...`
-3. Run compliance tests: start the reference server with `go run ./cmd/complianceserver -db sqlite`, then run `go run github.com/nlstn/odata-compliance-suite@latest -server http://localhost:9090`
+3. Run compliance tests: start the reference server with `(cd cmd/complianceserver && go run . -db sqlite)`, then run `go run github.com/nlstn/odata-compliance-suite@latest -server http://localhost:9090`
 4. Format your code: `go fmt ./...`
 5. Run go vet: `go vet ./...`
 6. Run linter: `golangci-lint run`
 
-All tests run automatically in CI/CD on every push and pull request.
+CI runs the library tests and exercises a pinned compliance suite against the database matrix above.
 
 ## License
 
