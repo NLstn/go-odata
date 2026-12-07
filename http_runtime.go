@@ -48,6 +48,13 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request, allowAsync b
 	// re-parsing the raw query string on every helper call.
 	r = r.WithContext(response.WithNegotiation(r.Context(), r))
 
+	if response.RequiresSnapshotIsolation(r.Header) {
+		if err := response.WriteUnsupportedSnapshot(w, r); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+
 	// Strip base path from incoming request path
 	if basePath != "" && strings.HasPrefix(r.URL.Path, basePath) {
 		newPath := strings.TrimPrefix(r.URL.Path, basePath)
