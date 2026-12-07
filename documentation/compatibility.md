@@ -36,6 +36,10 @@ request payload version (`OData-Version`) and maximum response version are
 negotiated separately. Some features vary by backend; use the
 [database support matrix](../README.md#supported-databases).
 
+Snapshot isolation across requests or pages is not supported. Requests with
+`Isolation: snapshot` or the OData 4.0 spelling `OData-Isolation: snapshot`
+receive `412 Precondition Failed` before the operation runs.
+
 ## Upgrading from v0.12.0
 
 - **Go toolchain:** the minimum is Go 1.26 (was Go 1.25).

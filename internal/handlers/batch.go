@@ -891,6 +891,14 @@ func (h *BatchHandler) executeRequestInTransaction(req *batchRequest, tx *gorm.D
 	ctx = version.WithRequestVersion(ctx, requestVersion)
 	httpReq = httpReq.WithContext(ctx)
 
+	if response.RequiresSnapshotIsolation(httpReq.Header) {
+		recorder := httptest.NewRecorder()
+		if err := response.WriteUnsupportedSnapshot(recorder, httpReq); err != nil {
+			return h.createErrorResponse(http.StatusInternalServerError, err.Error())
+		}
+		return batchResponse{StatusCode: recorder.Code, Headers: recorder.Header(), Body: recorder.Body.Bytes()}
+	}
+
 	// Call the pre-request hook if configured (for changeset sub-requests)
 	if h.preRequestHook != nil {
 		hookCtx, err := h.preRequestHook(httpReq)
