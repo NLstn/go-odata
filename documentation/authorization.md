@@ -208,6 +208,11 @@ func (p *TenantPolicy) QueryFilter(
 
 The query filter is automatically applied to all collection queries and combined with user-specified filters using AND logic.
 
+**Change tracking:** When a service authorization policy is registered,
+go-odata does not issue delta links and rejects requests for existing delta
+links. The change log cannot reauthorize historical events, including
+deletions. Regular collection reads still work with their authorization policy.
+
 A collection filter is not a substitute for authorization on entity keys.
 When migrating a legacy before-read scope that also protected single-entity
 reads, move the collection restriction to `QueryFilterProvider` and explicitly
