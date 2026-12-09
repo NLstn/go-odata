@@ -356,6 +356,13 @@ func applyNestedExpandAnnotationsToMap(entityMap map[string]interface{}, expandO
 		}
 
 		updatedValue, count := ApplyExpandOptionToValue(value, &opt, targetMetadata)
+		// Projected entities bypass the struct writer that drops the lookahead
+		// row. Limit the payload without changing a count already calculated.
+		if propMeta.NavigationIsArray && opt.Top != nil {
+			if val, truncated := TruncateExpandedCollectionToTop(reflect.ValueOf(updatedValue), *opt.Top); truncated {
+				updatedValue = val.Interface()
+			}
+		}
 		entityMap[key] = updatedValue
 		if count != nil {
 			entityMap[propMeta.JsonName+"@odata.count"] = *count

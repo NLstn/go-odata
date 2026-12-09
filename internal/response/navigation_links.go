@@ -79,6 +79,10 @@ func processMapEntity(entity reflect.Value, metadata EntityMetadataProvider, exp
 		}
 	}
 
+	if fullMetadata != nil {
+		applyNestedExpandAnnotationsToMap(entityMap, expandOptions, fullMetadata)
+	}
+
 	// Add @odata.type for "full" metadata level
 	if metadataLevel == "full" {
 		entityTypeName := getEntityTypeFromSetName(entitySetName)
@@ -150,10 +154,6 @@ func processMapEntity(entity reflect.Value, metadata EntityMetadataProvider, exp
 				entityMap[prop.JsonName+"@odata.navigationLink"] = navLink
 			}
 		}
-	}
-
-	if fullMetadata != nil {
-		applyNestedExpandAnnotationsToMap(entityMap, expandOptions, fullMetadata)
 	}
 
 	return entityMap
