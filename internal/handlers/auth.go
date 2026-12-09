@@ -64,7 +64,7 @@ func authorizeRequest(w http.ResponseWriter, r *http.Request, policy auth.Policy
 	return false
 }
 
-func policyQueryFilter(r *http.Request, policy auth.Policy, resource auth.ResourceDescriptor, operation auth.Operation) (*query.FilterExpression, error) {
+func policyQueryFilter(r *http.Request, policy auth.Policy, resource auth.ResourceDescriptor) (*query.FilterExpression, error) {
 	if policy == nil {
 		return nil, nil
 	}
@@ -72,7 +72,7 @@ func policyQueryFilter(r *http.Request, policy auth.Policy, resource auth.Resour
 	if !ok {
 		return nil, nil
 	}
-	return filterProvider.QueryFilter(buildAuthContext(r), resource, operation)
+	return filterProvider.QueryFilter(buildAuthContext(r), resource, auth.OperationQuery)
 }
 
 func applyPolicyFilter(r *http.Request, policy auth.Policy, resource auth.ResourceDescriptor, queryOptions *query.QueryOptions) error {
@@ -90,7 +90,7 @@ func (h *EntityHandler) prepareCollectionPolicy(r *http.Request, resource auth.R
 	if !query.ShouldUseMapResults(options) {
 		return nil, applyPolicyFilter(r, h.policy, resource, options)
 	}
-	filter, err := policyQueryFilter(r, h.policy, resource, auth.OperationQuery)
+	filter, err := policyQueryFilter(r, h.policy, resource)
 	if err != nil || filter == nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func applyPolicyFilterToExpression(r *http.Request, policy auth.Policy, resource
 	if filter == nil {
 		return nil
 	}
-	policyFilter, err := policyQueryFilter(r, policy, resource, auth.OperationQuery)
+	policyFilter, err := policyQueryFilter(r, policy, resource)
 	if err != nil {
 		return err
 	}
@@ -171,7 +171,7 @@ func (h *EntityHandler) applyPolicyFiltersToExpand(r *http.Request, entityMetada
 			}
 			return fmt.Errorf("expansion %q denied", expandOpt.NavigationProperty)
 		}
-		policyFilter, err := policyQueryFilter(r, policy, resource, auth.OperationQuery)
+		policyFilter, err := policyQueryFilter(r, policy, resource)
 		if err != nil {
 			return err
 		}
