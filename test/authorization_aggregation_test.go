@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 
 	odata "github.com/nlstn/go-odata"
@@ -103,7 +104,13 @@ func testAuthorizedAggregationSource(t *testing.T, dialector gorm.Dialector) {
 					if tc.wantStatus != http.StatusOK {
 						return
 					}
-					if got := res.Header()["OData-Version"]; len(got) != 1 || got[0] != version {
+					var got []string
+					for key, values := range res.Header() {
+						if strings.EqualFold(key, "OData-Version") {
+							got = append(got, values...)
+						}
+					}
+					if len(got) != 1 || got[0] != version {
 						t.Fatalf("want OData-Version %s, got %q", version, got)
 					}
 					var body struct {
