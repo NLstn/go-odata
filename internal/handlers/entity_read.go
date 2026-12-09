@@ -333,7 +333,8 @@ func (h *EntityHandler) HandleCollectionRef(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if err := applyPolicyFilter(r, h.policy, buildEntityResourceDescriptor(h.metadata, "", []string{"$ref"}), queryOptions); err != nil {
+	source, err := h.prepareCollectionPolicy(r, buildEntityResourceDescriptor(h.metadata, "", []string{"$ref"}), queryOptions, h.metadata, false)
+	if err != nil {
 		WriteError(w, r, http.StatusForbidden, "Authorization failed", err.Error())
 		return
 	}
@@ -345,13 +346,17 @@ func (h *EntityHandler) HandleCollectionRef(w http.ResponseWriter, r *http.Reque
 	}
 
 	// Get the total count if $count=true is specified
-	totalCount := h.getTotalCount(ctx, queryOptions, w, r, nil)
+	var scopes []collectionPolicyScope
+	if source != nil {
+		scopes = append(scopes, source)
+	}
+	totalCount := h.getTotalCount(ctx, queryOptions, w, r, scopes)
 	if totalCount == nil && queryOptions.Count {
 		return // Error already written
 	}
 
 	// Fetch the results
-	results, err := h.fetchResults(ctx, queryOptions, nil)
+	results, err := h.fetchResults(ctx, queryOptions, scopes)
 	if err != nil {
 		h.writeDatabaseError(w, r, err)
 		return

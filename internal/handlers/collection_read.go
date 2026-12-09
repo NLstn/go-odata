@@ -48,11 +48,12 @@ func (h *EntityHandler) handleGetCollection(w http.ResponseWriter, r *http.Reque
 	}
 
 	pref := preference.ParsePrefer(r)
+	var source collectionPolicyScope
 
 	h.executeCollectionQuery(w, r, &collectionExecutionContext{
 		Metadata:          h.metadata,
-		ParseQueryOptions: h.parseCollectionQueryOptions(w, r, pref),
-		BeforeRead:        h.beforeReadCollection(r),
+		ParseQueryOptions: h.parseCollectionQueryOptions(w, r, pref, &source),
+		BeforeRead:        h.beforeReadCollection(r, &source),
 		CountFunc:         h.collectionCountFunc(ctx),
 		FetchFunc:         h.fetchResultsWithTypeCast(r),
 		NextLinkFunc:      h.collectionNextLinkFunc(r),
@@ -101,7 +102,7 @@ func (h *EntityHandler) handleGetCollectionOverwrite(w http.ResponseWriter, r *h
 	// Apply default max top if no explicit $top is set
 	queryOptions = h.applyDefaultMaxTop(queryOptions)
 
-	if err := applyPolicyFilter(r, h.policy, buildEntityResourceDescriptor(h.metadata, "", nil), queryOptions); err != nil {
+	if _, err := h.prepareCollectionPolicy(r, buildEntityResourceDescriptor(h.metadata, "", nil), queryOptions, h.metadata, true); err != nil {
 		WriteError(w, r, http.StatusForbidden, "Authorization failed", err.Error())
 		return
 	}
@@ -133,7 +134,7 @@ func (h *EntityHandler) handleGetCollectionOverwrite(w http.ResponseWriter, r *h
 	}
 }
 
-func (h *EntityHandler) parseCollectionQueryOptions(w http.ResponseWriter, r *http.Request, pref *preference.Preference) func() (*query.QueryOptions, error) {
+func (h *EntityHandler) parseCollectionQueryOptions(w http.ResponseWriter, r *http.Request, pref *preference.Preference, source *collectionPolicyScope) func() (*query.QueryOptions, error) {
 	return func() (*query.QueryOptions, error) {
 		queryOptions, err := h.parseQueryOptionsByNegotiatedVersion(r, h.metadata, h.getParserConfig())
 		if err != nil {
@@ -183,7 +184,8 @@ func (h *EntityHandler) parseCollectionQueryOptions(w http.ResponseWriter, r *ht
 		// Apply default max top if no explicit $top is set
 		queryOptions = h.applyDefaultMaxTop(queryOptions)
 
-		if err := applyPolicyFilter(r, h.policy, buildEntityResourceDescriptor(h.metadata, "", nil), queryOptions); err != nil {
+		*source, err = h.prepareCollectionPolicy(r, buildEntityResourceDescriptor(h.metadata, "", nil), queryOptions, h.metadata, false)
+		if err != nil {
 			return nil, &collectionRequestError{
 				StatusCode: http.StatusForbidden,
 				ErrorCode:  "Authorization failed",
@@ -202,13 +204,16 @@ func (h *EntityHandler) parseCollectionQueryOptions(w http.ResponseWriter, r *ht
 	}
 }
 
-func (h *EntityHandler) beforeReadCollection(r *http.Request) func(*query.QueryOptions) ([]func(*gorm.DB) *gorm.DB, error) {
+func (h *EntityHandler) beforeReadCollection(r *http.Request, source *collectionPolicyScope) func(*query.QueryOptions) ([]func(*gorm.DB) *gorm.DB, error) {
 	return func(queryOptions *query.QueryOptions) ([]func(*gorm.DB) *gorm.DB, error) {
 		if err := callBeforeReadCollection(h.metadata, r, queryOptions); err != nil {
 			return nil, err
 		}
 
 		var scopes []func(*gorm.DB) *gorm.DB
+		if *source != nil {
+			scopes = append(scopes, *source)
+		}
 		if typeCast := GetTypeCast(r.Context()); typeCast != "" {
 			if scope := h.buildTypeCastScope(typeCast); scope != nil {
 				scopes = append(scopes, scope)
@@ -278,11 +283,7 @@ func (h *EntityHandler) fetchResults(ctx context.Context, queryOptions *query.Qu
 		}
 	}
 
-	db := h.db.WithContext(ctx)
-
-	if len(scopes) > 0 {
-		db = db.Scopes(scopes...)
-	}
+	db := applyCollectionScopes(h.db.WithContext(ctx), scopes)
 	// Expand queries are resolved with per-parent lookups against the primary database.
 	baseDB := h.db.WithContext(ctx)
 	if len(scopes) > 0 {
