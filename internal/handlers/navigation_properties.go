@@ -736,6 +736,11 @@ func (h *EntityHandler) navigationPolicyFilter(w http.ResponseWriter, r *http.Re
 		WriteError(w, r, http.StatusForbidden, "Authorization failed", err.Error())
 		return nil, err
 	}
+	filter, err = query.PrepareSourcePolicyFilter(h.db, filter, target)
+	if err != nil {
+		WriteError(w, r, http.StatusForbidden, "Authorization failed", err.Error())
+		return nil, err
+	}
 	return func(db *gorm.DB) *gorm.DB {
 		return query.ApplyFilterOnly(db, filter, target, h.logger)
 	}, nil

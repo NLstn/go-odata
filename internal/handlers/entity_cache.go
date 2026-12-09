@@ -258,6 +258,10 @@ func (h *EntityHandler) filterSupported(expr *query.FilterExpression) bool {
 		return true
 	}
 
+	if expr.HasCompiledSourcePolicy() {
+		return false
+	}
+
 	if expr.Left != nil || expr.Right != nil {
 		// A logical combination requires both branches and a known connective.
 		if expr.Left == nil || expr.Right == nil {

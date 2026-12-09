@@ -208,6 +208,14 @@ func (p *TenantPolicy) QueryFilter(
 
 The query filter is automatically applied to all collection queries and combined with user-specified filters using AND logic.
 
+For built-in database reads, policy values are bound as literals, never as
+property names. Use comparisons on stored scalar properties, membership
+predicates, and Boolean combinations. If the predicate cannot be compiled
+safely, the request is denied. Policy-filtered reads use the database rather
+than the in-memory snapshot so the same predicate is enforced throughout.
+Custom collection overwrite handlers still receive the combined filter tree
+and remain responsible for honoring the policy against their own data source.
+
 **Change tracking:** When a service authorization policy is registered,
 go-odata does not issue delta links and rejects requests for existing delta
 links. The change log cannot reauthorize historical events, including

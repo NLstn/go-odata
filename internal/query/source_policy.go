@@ -29,10 +29,10 @@ type compiledSourcePolicy struct {
 	args []interface{}
 }
 
-// PrepareExpandSourceFilter validates the policy against the child model and
+// PrepareSourcePolicyFilter validates the policy against the source model and
 // binds its values as literals. Keep the original expression for read hooks,
-// but use the compiled predicate wherever the child is loaded.
-func PrepareExpandSourceFilter(db *gorm.DB, filter *FilterExpression, meta *metadata.EntityMetadata) (*FilterExpression, error) {
+// but use the compiled predicate when querying the source.
+func PrepareSourcePolicyFilter(db *gorm.DB, filter *FilterExpression, meta *metadata.EntityMetadata) (*FilterExpression, error) {
 	if filter == nil {
 		return nil, nil
 	}
@@ -48,6 +48,12 @@ func PrepareExpandSourceFilter(db *gorm.DB, filter *FilterExpression, meta *meta
 	result := *filter
 	result.sourcePolicy = &compiledSourcePolicy{sql: "(" + sql + ")", args: slices.Clone(args)}
 	return &result, nil
+}
+
+// HasCompiledSourcePolicy reports whether this node has database-specific
+// policy semantics that an in-memory evaluator must not reinterpret.
+func (f *FilterExpression) HasCompiledSourcePolicy() bool {
+	return f != nil && f.sourcePolicy != nil
 }
 
 func sourcePredicate(dialect string, f *FilterExpression, meta *metadata.EntityMetadata, table string) (string, []interface{}, error) {
