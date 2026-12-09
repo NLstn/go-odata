@@ -731,7 +731,7 @@ func (h *EntityHandler) handleOptionsNavigationPropertyCount(w http.ResponseWrit
 // navigationPolicyFilter builds a preload scope for reads that do not use the
 // collection query pipeline.
 func (h *EntityHandler) navigationPolicyFilter(w http.ResponseWriter, r *http.Request, target *metadata.EntityMetadata) (func(*gorm.DB) *gorm.DB, error) {
-	filter, err := policyQueryFilter(r, h.policy, buildEntityResourceDescriptor(target, "", nil), auth.OperationQuery)
+	filter, err := policyQueryFilter(r, h.policy, buildEntityResourceDescriptor(target, "", nil))
 	if err != nil {
 		WriteError(w, r, http.StatusForbidden, "Authorization failed", err.Error())
 		return nil, err
