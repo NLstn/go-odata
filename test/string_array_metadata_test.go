@@ -49,7 +49,7 @@ func (a databaseStringArray) Value() (driver.Value, error) {
 func (databaseStringArray) GormDataType() string { return "string" }
 
 func (databaseStringArray) GormDBDataType(db *gorm.DB, _ *schema.Field) string {
-	if db.Dialector.Name() == "postgres" {
+	if db.Name() == "postgres" {
 		return "text[]"
 	}
 	return "text"
