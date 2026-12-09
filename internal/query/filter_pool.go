@@ -37,15 +37,7 @@ func releaseFilterExpression(expr *FilterExpression) {
 // reset clears all fields of a FilterExpression to their zero values.
 // This is called before returning an expression to the pool.
 func (f *FilterExpression) reset() {
-	f.Property = ""
-	f.Operator = ""
-	f.Value = nil
-	f.ValueType = ""
-	f.Left = nil
-	f.Right = nil
-	f.Logical = ""
-	f.IsNot = false
-	f.maxInClauseSize = 0
+	*f = FilterExpression{}
 }
 
 // ReleaseFilterTree recursively releases a FilterExpression and all its children to the pool.

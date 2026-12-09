@@ -106,7 +106,7 @@ func (h *EntityHandler) handleGetCollectionOverwrite(w http.ResponseWriter, r *h
 		WriteError(w, r, http.StatusForbidden, "Authorization failed", err.Error())
 		return
 	}
-	if err := applyPolicyFiltersToExpand(r, h.policy, h.metadata, queryOptions.Expand); err != nil {
+	if err := h.applyPolicyFiltersToExpand(r, h.metadata, queryOptions.Expand); err != nil {
 		WriteError(w, r, http.StatusForbidden, "Authorization failed", err.Error())
 		return
 	}
@@ -192,7 +192,7 @@ func (h *EntityHandler) parseCollectionQueryOptions(w http.ResponseWriter, r *ht
 				Message:    err.Error(),
 			}
 		}
-		if err := applyPolicyFiltersToExpand(r, h.policy, h.metadata, queryOptions.Expand); err != nil {
+		if err := h.applyPolicyFiltersToExpand(r, h.metadata, queryOptions.Expand); err != nil {
 			return nil, &collectionRequestError{
 				StatusCode: http.StatusForbidden,
 				ErrorCode:  "Authorization failed",
