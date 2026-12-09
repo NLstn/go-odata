@@ -272,7 +272,10 @@ func addNavigationJoin(db *gorm.DB, parentMetadata *metadata.EntityMetadata, par
 	// Determine the primary key column of the related table
 	// First check for explicit references: tag in GORM as an override
 	relatedPrimaryKey := ""
-	targetMetadata, _ := parentMetadata.ResolveNavigationTarget(navProp.Name)
+	targetMetadata, targetErr := parentMetadata.ResolveNavigationTarget(navProp.Name)
+	if targetErr != nil {
+		targetMetadata = nil
+	}
 	if navProp.GormTag != "" {
 		parts := strings.Split(navProp.GormTag, ";")
 		for _, part := range parts {
