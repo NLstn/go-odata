@@ -199,11 +199,12 @@ func (h *EntityHandler) handleNavigationCollectionWithQueryOptions(w http.Respon
 
 	relatedDB := h.buildNavigationRelatedQuery(parent, navProp, targetMetadata)
 	navigationPath := fmt.Sprintf("%s(%s)/%s", h.metadata.EntitySetName, entityKey, navProp.JsonName)
+	var source collectionPolicyScope
 
 	h.executeCollectionQuery(w, r, &collectionExecutionContext{
 		Metadata:          targetMetadata,
-		ParseQueryOptions: h.createNavParseQueryOptions(r, targetMetadata),
-		BeforeRead:        h.createNavBeforeRead(r, targetMetadata),
+		ParseQueryOptions: h.createNavParseQueryOptions(r, targetMetadata, &source),
+		BeforeRead:        h.createNavBeforeRead(r, targetMetadata, &source),
 		CountFunc:         h.createNavCountFunc(relatedDB, targetMetadata),
 		FetchFunc:         h.createNavFetchFunc(relatedDB, targetMetadata),
 		NextLinkFunc:      h.createNavNextLinkFunc(r, targetMetadata),
@@ -294,13 +295,14 @@ func (h *EntityHandler) buildNavigationRelatedQuery(parent interface{}, navProp 
 }
 
 // createNavParseQueryOptions creates the ParseQueryOptions callback for navigation collections
-func (h *EntityHandler) createNavParseQueryOptions(r *http.Request, targetMetadata *metadata.EntityMetadata) func() (*query.QueryOptions, error) {
+func (h *EntityHandler) createNavParseQueryOptions(r *http.Request, targetMetadata *metadata.EntityMetadata, source *collectionPolicyScope) func() (*query.QueryOptions, error) {
 	return func() (*query.QueryOptions, error) {
 		queryOptions, err := h.parseQueryOptionsByNegotiatedVersion(r, targetMetadata, nil)
 		if err != nil {
 			return nil, err
 		}
-		if err := applyPolicyFilter(r, h.policy, buildEntityResourceDescriptor(targetMetadata, "", nil), queryOptions); err != nil {
+		*source, err = h.prepareCollectionPolicy(r, buildEntityResourceDescriptor(targetMetadata, "", nil), queryOptions, targetMetadata, false)
+		if err != nil {
 			return nil, &collectionRequestError{
 				StatusCode: http.StatusForbidden,
 				ErrorCode:  "Authorization failed",
@@ -319,9 +321,13 @@ func (h *EntityHandler) createNavParseQueryOptions(r *http.Request, targetMetada
 }
 
 // createNavBeforeRead creates the BeforeRead callback for navigation collections
-func (h *EntityHandler) createNavBeforeRead(r *http.Request, targetMetadata *metadata.EntityMetadata) func(*query.QueryOptions) ([]func(*gorm.DB) *gorm.DB, error) {
+func (h *EntityHandler) createNavBeforeRead(r *http.Request, targetMetadata *metadata.EntityMetadata, source *collectionPolicyScope) func(*query.QueryOptions) ([]func(*gorm.DB) *gorm.DB, error) {
 	return func(queryOptions *query.QueryOptions) ([]func(*gorm.DB) *gorm.DB, error) {
-		return nil, callBeforeReadCollection(targetMetadata, r, queryOptions)
+		err := callBeforeReadCollection(targetMetadata, r, queryOptions)
+		if *source != nil {
+			return []collectionPolicyScope{*source}, err
+		}
+		return nil, err
 	}
 }
 
@@ -332,9 +338,10 @@ func (h *EntityHandler) createNavCountFunc(relatedDB *gorm.DB, targetMetadata *m
 			return nil, nil
 		}
 
-		countDB := relatedDB
-		if len(scopes) > 0 {
-			countDB = countDB.Scopes(scopes...)
+		countDB := applyCollectionScopes(relatedDB.Session(&gorm.Session{}), scopes)
+		if len(queryOptions.Apply) > 0 {
+			count, err := h.countTransformedEntities(countDB.Statement.Context, queryOptions, countDB, targetMetadata)
+			return &count, err
 		}
 
 		filter := queryOptions.Filter
@@ -393,10 +400,7 @@ func (h *EntityHandler) createNavFetchFunc(relatedDB *gorm.DB, targetMetadata *m
 			modifiedOptions.Top = &topPlusOne
 		}
 
-		db := relatedDB
-		if len(scopes) > 0 {
-			db = db.Scopes(scopes...)
-		}
+		db := applyCollectionScopes(relatedDB.Session(&gorm.Session{}), scopes)
 
 		if containsHierarchy(modifiedOptions.Apply) {
 			return nil, &collectionRequestError{StatusCode: http.StatusBadRequest, ErrorCode: ErrMsgInvalidQueryOptions, Message: "hierarchy transformations require a top-level collection"}

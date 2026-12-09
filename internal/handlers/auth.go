@@ -10,6 +10,7 @@ import (
 	"github.com/nlstn/go-odata/internal/metadata"
 	"github.com/nlstn/go-odata/internal/query"
 	"github.com/nlstn/go-odata/internal/response"
+	"gorm.io/gorm"
 )
 
 func buildAuthContext(r *http.Request) auth.AuthContext {
@@ -79,6 +80,59 @@ func applyPolicyFilter(r *http.Request, policy auth.Policy, resource auth.Resour
 		return nil
 	}
 	return applyPolicyFilterToExpression(r, policy, resource, &queryOptions.Filter)
+}
+
+// A transformed request has two distinct predicates: the authorization scope
+// on source rows and the client's filter on the result of the transformation.
+type collectionPolicyScope = func(*gorm.DB) *gorm.DB
+
+func (h *EntityHandler) prepareCollectionPolicy(r *http.Request, resource auth.ResourceDescriptor, options *query.QueryOptions, meta *metadata.EntityMetadata, overwrite bool) (collectionPolicyScope, error) {
+	if !query.ShouldUseMapResults(options) {
+		return nil, applyPolicyFilter(r, h.policy, resource, options)
+	}
+	filter, err := policyQueryFilter(r, h.policy, resource, auth.OperationQuery)
+	if err != nil || filter == nil {
+		return nil, err
+	}
+	if overwrite {
+		return nil, fmt.Errorf("row-scoped transformations are not supported by this overwrite handler")
+	}
+	if hasUnscopedApplySource(options.Apply) {
+		return nil, fmt.Errorf("transformation reads a source outside the authorization scope")
+	}
+	return query.SourcePolicyScope(h.db, filter, meta)
+}
+
+func hasUnscopedApplySource(pipeline []query.ApplyTransformation) bool {
+	for _, tr := range pipeline {
+		switch tr.Type {
+		case query.ApplyTypeJoin, query.ApplyTypeOuterJoin, query.ApplyTypeAddNested, query.ApplyTypeFrom, query.ApplyTypeFunction:
+			return true
+		}
+		if tr.Concat != nil {
+			for _, seq := range tr.Concat.Sequences {
+				if hasUnscopedApplySource(seq) {
+					return true
+				}
+			}
+		}
+		if tr.Nest != nil && hasUnscopedApplySource(tr.Nest.Apply) {
+			return true
+		}
+		if tr.GroupBy != nil && hasUnscopedApplySource(tr.GroupBy.Transform) {
+			return true
+		}
+	}
+	return false
+}
+
+// Apply scopes now, not at SQL execution time, so that a materialized stage
+// wraps a query whose source already has its mandatory predicates.
+func applyCollectionScopes(db *gorm.DB, scopes []func(*gorm.DB) *gorm.DB) *gorm.DB {
+	for _, scope := range scopes {
+		db = scope(db)
+	}
+	return db
 }
 
 func applyPolicyFilterToExpression(r *http.Request, policy auth.Policy, resource auth.ResourceDescriptor, filter **query.FilterExpression) error {

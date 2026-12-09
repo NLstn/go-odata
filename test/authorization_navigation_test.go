@@ -22,6 +22,7 @@ type AuditChild struct {
 }
 
 func (AuditChild) EntitySetName() string { return "AuditChildren" }
+func (AuditChild) TableName() string     { return "audit_children" }
 
 type auditPolicy struct{}
 

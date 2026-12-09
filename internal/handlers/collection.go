@@ -111,7 +111,8 @@ func (h *EntityHandler) handleGetCount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := applyPolicyFilter(r, h.policy, buildEntityResourceDescriptor(h.metadata, "", []string{"$count"}), queryOptions); err != nil {
+	source, err := h.prepareCollectionPolicy(r, buildEntityResourceDescriptor(h.metadata, "", []string{"$count"}), queryOptions, h.metadata, false)
+	if err != nil {
 		WriteError(w, r, http.StatusForbidden, "Authorization failed", err.Error())
 		return
 	}
@@ -121,7 +122,11 @@ func (h *EntityHandler) handleGetCount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	count, countErr := h.countEntities(r.Context(), queryOptions, nil)
+	var scopes []collectionPolicyScope
+	if source != nil {
+		scopes = append(scopes, source)
+	}
+	count, countErr := h.countEntities(r.Context(), queryOptions, scopes)
 	if countErr != nil {
 		WriteError(w, r, http.StatusInternalServerError, ErrMsgDatabaseError, countErr.Error())
 		return
@@ -151,7 +156,7 @@ func (h *EntityHandler) handleGetCountOverwrite(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	if err := applyPolicyFilter(r, h.policy, buildEntityResourceDescriptor(h.metadata, "", []string{"$count"}), queryOptions); err != nil {
+	if _, err := h.prepareCollectionPolicy(r, buildEntityResourceDescriptor(h.metadata, "", []string{"$count"}), queryOptions, h.metadata, true); err != nil {
 		WriteError(w, r, http.StatusForbidden, "Authorization failed", err.Error())
 		return
 	}

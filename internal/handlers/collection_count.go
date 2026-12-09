@@ -28,9 +28,7 @@ func (h *EntityHandler) countEntities(ctx context.Context, queryOptions *query.Q
 	db := h.db.WithContext(ctx)
 
 	baseDB := db.Model(reflect.New(h.metadata.EntityType).Interface())
-	if len(scopes) > 0 {
-		baseDB = baseDB.Scopes(scopes...)
-	}
+	baseDB = applyCollectionScopes(baseDB, scopes)
 
 	if queryOptions == nil {
 		var count int64
@@ -45,7 +43,7 @@ func (h *EntityHandler) countEntities(ctx context.Context, queryOptions *query.Q
 	// system query option is evaluated, so the count must reflect the transformed result
 	// set rather than the original collection's row count.
 	if len(queryOptions.Apply) > 0 {
-		return h.countTransformedEntities(ctx, queryOptions, baseDB)
+		return h.countTransformedEntities(ctx, queryOptions, baseDB, h.metadata)
 	}
 
 	filter := queryOptions.Filter
@@ -101,34 +99,34 @@ func (h *EntityHandler) countEntities(ctx context.Context, queryOptions *query.Q
 // (honoring groupby/aggregate/filter transformations and any top-level $filter applied
 // against the transformed result), ignoring $top/$skip since a count reflects the total
 // matching set rather than a single page.
-func (h *EntityHandler) countTransformedEntities(ctx context.Context, queryOptions *query.QueryOptions, baseDB *gorm.DB) (int64, error) {
+func (h *EntityHandler) countTransformedEntities(ctx context.Context, queryOptions *query.QueryOptions, baseDB *gorm.DB, meta *metadata.EntityMetadata) (int64, error) {
 	countOptions := &query.QueryOptions{
 		Apply:  queryOptions.Apply,
 		Filter: queryOptions.Filter,
 	}
 	if containsHierarchy(countOptions.Apply) {
-		rows, err := h.executeHierarchyPipeline(baseDB.WithContext(ctx), countOptions, h.metadata)
+		rows, err := h.executeHierarchyPipeline(baseDB.WithContext(ctx), countOptions, meta)
 		return int64(len(rows)), err
 	}
 	if idx := findFirstStructuralTransformation(countOptions.Apply); idx >= 0 {
 		switch countOptions.Apply[idx].Type {
 		case query.ApplyTypeConcat:
 			countOptions.Apply = promoteConcatToLeading(idx, countOptions.Apply)
-			rows, err := h.executeConcatApplyPipelineForMetadata(baseDB.WithContext(ctx), countOptions, nil, "", h.metadata)
+			rows, err := h.executeConcatApplyPipelineForMetadata(baseDB.WithContext(ctx), countOptions, nil, "", meta)
 			return int64(len(rows)), err
 		case query.ApplyTypeNest:
 			if idx == 0 {
-				rows, err := h.executeNestApplyPipeline(baseDB.WithContext(ctx), countOptions, nil, "", h.metadata)
+				rows, err := h.executeNestApplyPipeline(baseDB.WithContext(ctx), countOptions, nil, "", meta)
 				return int64(len(rows)), err
 			}
 		case query.ApplyTypeAddNested:
 			if idx == 0 {
-				rows, err := h.executeAddNestedApplyPipeline(baseDB.WithContext(ctx), countOptions, h.metadata)
+				rows, err := h.executeAddNestedApplyPipeline(baseDB.WithContext(ctx), countOptions, meta)
 				return int64(len(rows)), err
 			}
 		}
 	}
-	countDB := query.ApplyQueryOptionsWithFTS(baseDB.WithContext(ctx), countOptions, h.metadata, nil, "", h.logger)
+	countDB := query.ApplyQueryOptionsWithFTS(baseDB.WithContext(ctx), countOptions, meta, nil, "", h.logger)
 
 	var results []map[string]interface{}
 	if err := countDB.Find(&results).Error; err != nil {

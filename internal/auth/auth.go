@@ -71,7 +71,11 @@ type Policy interface {
 }
 
 // QueryFilterProvider defines an optional extension point for providing additional
-// query filters based on authorization policy.
+// query filters based on authorization policy. On native transformed reads,
+// the predicate constrains source rows, not computed or aggregate aliases.
+// Use literal comparisons on stored scalar properties, membership predicates,
+// and Boolean combinations. Transformed reads are denied when their source
+// predicate cannot be applied safely, including custom overwrite handlers.
 type QueryFilterProvider interface {
 	Policy
 	QueryFilter(ctx AuthContext, resource ResourceDescriptor, operation Operation) (*query.FilterExpression, error)
