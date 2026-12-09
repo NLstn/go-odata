@@ -443,6 +443,9 @@ func (ctx *fastEntityContext) isSelected(goName, jsonName string) bool {
 // used (enumOrRaw / EncodeEdmBinary); every other kind is written directly from
 // the reflect.Value via writeComplexField, avoiding an interface{} allocation.
 func writeFastFieldValue(buf *bytes.Buffer, fv reflect.Value, e *entityFieldEntry, enc **json.Encoder) error {
+	if e.isStringCollection {
+		return writeBoxedValue(buf, StringCollectionJSONValue(fv), enc)
+	}
 	if e.isEnum {
 		return writeBoxedValue(buf, enumOrRaw(fv, e.fullProp), enc)
 	}

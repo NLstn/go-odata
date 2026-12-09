@@ -331,7 +331,11 @@ func applyNestedExpandAnnotationsToStruct(entityVal reflect.Value, expandOptions
 			}
 		}
 
-		result[jsonName] = EncodeEdmBinary(fieldVal.Interface())
+		if propMeta != nil && propMeta.IsStringCollection {
+			result[jsonName] = StringCollectionJSONValue(fieldVal)
+		} else {
+			result[jsonName] = EncodeEdmBinary(fieldVal.Interface())
+		}
 	}
 
 	return result
@@ -440,17 +444,17 @@ func applySelectToExpandedValueWithMetadata(value interface{}, selectedPropertie
 		resultSlice := make([]map[string]interface{}, val.Len())
 		for i := 0; i < val.Len(); i++ {
 			itemVal := val.Index(i)
-			resultSlice[i] = filterEntityFieldsWithMetadata(itemVal, selectedPropMap, keyPropMap)
+			resultSlice[i] = filterEntityFieldsWithMetadata(itemVal, selectedPropMap, keyPropMap, entityMetadata)
 		}
 		return resultSlice
 	}
 
 	// Handle single entity
-	return filterEntityFieldsWithMetadata(val, selectedPropMap, keyPropMap)
+	return filterEntityFieldsWithMetadata(val, selectedPropMap, keyPropMap, entityMetadata)
 }
 
 // filterEntityFieldsWithMetadata creates a filtered map of entity fields based on selected properties
-func filterEntityFieldsWithMetadata(entityVal reflect.Value, selectedPropMap map[string]bool, keyPropMap map[string]bool) map[string]interface{} {
+func filterEntityFieldsWithMetadata(entityVal reflect.Value, selectedPropMap map[string]bool, keyPropMap map[string]bool, entityMetadata *metadata.EntityMetadata) map[string]interface{} {
 	if entityVal.Kind() == reflect.Ptr {
 		if entityVal.IsNil() {
 			return nil
@@ -491,7 +495,11 @@ func filterEntityFieldsWithMetadata(entityVal reflect.Value, selectedPropMap map
 
 			fieldValue := entityVal.Field(j)
 			if fieldValue.IsValid() && fieldValue.CanInterface() {
-				filteredEntity[jsonName] = EncodeEdmBinary(fieldValue.Interface())
+				if prop := entityMetadata.FindProperty(field.Name); prop != nil && prop.IsStringCollection {
+					filteredEntity[jsonName] = StringCollectionJSONValue(fieldValue)
+				} else {
+					filteredEntity[jsonName] = EncodeEdmBinary(fieldValue.Interface())
+				}
 			}
 		}
 	} else if entityVal.Kind() == reflect.Map {

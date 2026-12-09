@@ -1,6 +1,9 @@
 package metadata
 
 import (
+	"database/sql"
+	"database/sql/driver"
+	"encoding"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -11,6 +14,22 @@ import (
 // an alias for jsontext.Value, so reflect reports its name as
 // "jsontext.Value" and string-based matching breaks.
 var JSONRawMessageType = reflect.TypeOf(json.RawMessage(nil))
+
+// isDatabaseStringCollection recognizes a []string-backed SQL adapter whose
+// default JSON representation remains an array. A GORM scalar storage hint
+// does not override the OData type. Keep unusual custom wire types and binary
+// values on their existing paths.
+func isDatabaseStringCollection(t reflect.Type) bool {
+	if t.Kind() != reflect.Slice || t.Elem() != reflect.TypeFor[string]() {
+		return false
+	}
+	ptr := reflect.PointerTo(t)
+	if !ptr.Implements(reflect.TypeFor[sql.Scanner]()) || !t.Implements(reflect.TypeFor[driver.Valuer]()) {
+		return false
+	}
+	return !ptr.Implements(reflect.TypeFor[json.Marshaler]()) &&
+		!ptr.Implements(reflect.TypeFor[encoding.TextMarshaler]())
+}
 
 // PrimitiveType identifies an EDM primitive type.
 type PrimitiveType string

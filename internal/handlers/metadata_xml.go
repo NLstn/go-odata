@@ -298,7 +298,11 @@ func (h *MetadataHandler) buildComplexType(model metadataModel, info *complexTyp
 			nullable = "true"
 		}
 
-		attrs := fmt.Sprintf(`Name="%s" Type="%s" Nullable="%s"`, prop.JsonName, edmType, nullable)
+		typeName := edmType
+		if prop.IsStringCollection {
+			typeName = "Collection(" + edmType + ")"
+		}
+		attrs := fmt.Sprintf(`Name="%s" Type="%s" Nullable="%s"`, prop.JsonName, typeName, nullable)
 
 		if prop.MaxLength > 0 && (edmType == "Edm.String" || edmType == "Edm.Binary") {
 			attrs += fmt.Sprintf(` MaxLength="%d"`, prop.MaxLength)
@@ -505,7 +509,11 @@ func (h *MetadataHandler) buildRegularProperties(model metadataModel, entityMeta
 			nullable = "true"
 		}
 
-		attrs := fmt.Sprintf(`Name="%s" Type="%s" Nullable="%s"`, prop.JsonName, edmType, nullable)
+		typeName := edmType
+		if prop.IsStringCollection {
+			typeName = "Collection(" + edmType + ")"
+		}
+		attrs := fmt.Sprintf(`Name="%s" Type="%s" Nullable="%s"`, prop.JsonName, typeName, nullable)
 
 		// MaxLength is valid for Edm.String and Edm.Binary
 		if prop.MaxLength > 0 && (edmType == "Edm.String" || edmType == "Edm.Binary") {

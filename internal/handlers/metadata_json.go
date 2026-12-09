@@ -391,6 +391,9 @@ func (h *MetadataHandler) buildJSONPropertyDefinition(model metadataModel, prop 
 	propDef := make(map[string]interface{})
 
 	propDef["$Type"] = h.propertyEdmType(model, prop)
+	if prop.IsStringCollection {
+		propDef["$Collection"] = true
+	}
 
 	if value, include := h.propertyNullable(prop); include {
 		propDef["$Nullable"] = value
