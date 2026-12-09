@@ -27,7 +27,7 @@ func (h *EntityHandler) collectionResponseWriter(w http.ResponseWriter, r *http.
 		}
 
 		var deltaLink *string
-		if pref.TrackChangesRequested {
+		if pref.TrackChangesRequested && h.deltaAllowedByPolicy() {
 			if !h.supportsTrackChanges() {
 				return &collectionRequestError{
 					StatusCode: http.StatusNotImplemented,

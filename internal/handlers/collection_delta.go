@@ -9,7 +9,19 @@ import (
 	"github.com/nlstn/go-odata/internal/version"
 )
 
+// The change log is shared across authorization scopes and cannot reauthorize
+// historical events (including deletes). Do not expose it under a policy.
+func (h *EntityHandler) deltaAllowedByPolicy() bool {
+	return h.policy == nil
+}
+
 func (h *EntityHandler) handleDeltaCollection(w http.ResponseWriter, r *http.Request, token string) {
+	if !h.deltaAllowedByPolicy() {
+		WriteError(w, r, http.StatusForbidden, "Authorization failed",
+			"Change tracking is unavailable when an authorization policy is configured")
+		return
+	}
+
 	if !h.supportsTrackChanges() {
 		WriteError(w, r, http.StatusNotImplemented, ErrMsgNotImplemented,
 			"Change tracking is not enabled for this entity set")
