@@ -3,6 +3,7 @@ package query
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -120,6 +121,39 @@ func getQuotedColumnName(dialect string, property string, entityMetadata *metada
 	return columnName
 }
 
+// queryRootTable resolves the same model table that GORM uses for FROM. The
+// active table takes precedence for explicitly aliased and derived queries.
+func queryRootTable(db *gorm.DB, entityMetadata *metadata.EntityMetadata) string {
+	if db.Statement != nil && db.Statement.Table != "" {
+		return db.Statement.Table
+	}
+	if entityMetadata.EntityType != nil {
+		stmt := &gorm.Statement{DB: db}
+		if err := stmt.Parse(reflect.New(entityMetadata.EntityType).Interface()); err == nil && stmt.Schema != nil {
+			return stmt.Schema.Table
+		}
+	}
+	return entityMetadata.TableName
+}
+
+// getFilterColumnName qualifies known root columns in queries with joins,
+// while preserving navigation aliases, computed aliases, and plain predicates.
+func getFilterColumnName(db *gorm.DB, dialect string, property string, entityMetadata *metadata.EntityMetadata) string {
+	column := getQuotedColumnName(dialect, property, entityMetadata)
+	if db == nil || db.Statement == nil || len(db.Statement.Joins) == 0 || entityMetadata == nil {
+		return column
+	}
+	prop, prefix, err := entityMetadata.ResolvePropertyPath(property)
+	if err != nil || prop == nil || prop.IsNavigationProp || prop.IsComputed || prop.ColumnName == "" || entityMetadata.IsSingleEntityNavigationPath(property) {
+		return column
+	}
+	table := queryRootTable(db, entityMetadata)
+	if table == "" {
+		return column
+	}
+	return quoteTableName(dialect, table) + "." + quoteIdent(dialect, prefix+prop.ColumnName)
+}
+
 // applyFilter applies filter expressions to the GORM query
 func applyFilter(db *gorm.DB, filter *FilterExpression, entityMetadata *metadata.EntityMetadata) *gorm.DB {
 	if filter == nil {
@@ -189,7 +223,7 @@ func addNavigationJoinsForProperty(db *gorm.DB, property string, entityMetadata 
 	}
 
 	currentMetadata := entityMetadata
-	parentAlias := entityMetadata.TableName
+	parentAlias := queryRootTable(db, entityMetadata)
 
 	for i, navSegment := range navSegments {
 		navProp := currentMetadata.FindNavigationProperty(navSegment)
@@ -238,6 +272,7 @@ func addNavigationJoin(db *gorm.DB, parentMetadata *metadata.EntityMetadata, par
 	// Determine the primary key column of the related table
 	// First check for explicit references: tag in GORM as an override
 	relatedPrimaryKey := ""
+	targetMetadata, _ := parentMetadata.ResolveNavigationTarget(navProp.Name)
 	if navProp.GormTag != "" {
 		parts := strings.Split(navProp.GormTag, ";")
 		for _, part := range parts {
@@ -245,6 +280,9 @@ func addNavigationJoin(db *gorm.DB, parentMetadata *metadata.EntityMetadata, par
 			if strings.HasPrefix(part, "references:") {
 				refField := strings.TrimPrefix(part, "references:")
 				relatedPrimaryKey = toSnakeCase(refField)
+				if prop := targetMetadata.FindProperty(refField); prop != nil && prop.ColumnName != "" {
+					relatedPrimaryKey = prop.ColumnName
+				}
 				break
 			}
 		}
@@ -252,8 +290,7 @@ func addNavigationJoin(db *gorm.DB, parentMetadata *metadata.EntityMetadata, par
 
 	// If no explicit references: tag, use the target entity's actual primary key from metadata
 	if relatedPrimaryKey == "" {
-		targetMetadata, err := parentMetadata.ResolveNavigationTarget(navProp.Name)
-		if err == nil && targetMetadata != nil && len(targetMetadata.KeyProperties) > 0 {
+		if targetMetadata != nil && len(targetMetadata.KeyProperties) > 0 {
 			// Use the first key property's column name
 			// For single keys: This correctly resolves the actual primary key (e.g., "code", "language_key")
 			// For composite keys: This uses the first key component, which works when the foreign key
@@ -270,8 +307,8 @@ func addNavigationJoin(db *gorm.DB, parentMetadata *metadata.EntityMetadata, par
 	// LEFT JOIN to handle nullable navigation properties (cardinality 0..1)
 	// Use GORM's quote mechanism to safely quote identifiers
 	dialect := getDatabaseDialect(db)
-	quotedRelatedTable := quoteIdent(dialect, relatedTableName)
-	quotedParentTable := quoteIdent(dialect, parentAlias)
+	quotedRelatedTable := quoteTableName(dialect, relatedTableName)
+	quotedParentTable := quoteTableName(dialect, parentAlias)
 	quotedForeignKey := quoteIdent(dialect, foreignKeyColumn)
 	quotedPrimaryKey := quoteIdent(dialect, relatedPrimaryKey)
 	quotedJoinAlias := quoteIdent(dialect, joinAlias)
@@ -358,7 +395,7 @@ func resolveColumnName(db *gorm.DB, dialect string, propertyName string, entityM
 
 	// Check if this is a known entity property first
 	if propertyExists(propertyName, entityMetadata) {
-		return getQuotedColumnName(dialect, propertyName, entityMetadata)
+		return getFilterColumnName(db, dialect, propertyName, entityMetadata)
 	}
 
 	// Handle special identifiers and aliases
@@ -498,7 +535,7 @@ func buildCollectionCountExpression(dialect string, propertyName string, entityM
 
 // tryBuildRightSideFunctionComparison attempts to build a comparison when the right side is a function call.
 // Returns the SQL string, arguments, and a boolean indicating if the comparison was successfully built.
-func tryBuildRightSideFunctionComparison(dialect string, leftColumn string, operator FilterOperator, rightValue interface{}, entityMetadata *metadata.EntityMetadata) (string, []interface{}, bool) {
+func tryBuildRightSideFunctionComparison(db *gorm.DB, dialect string, leftColumn string, operator FilterOperator, rightValue interface{}, entityMetadata *metadata.EntityMetadata) (string, []interface{}, bool) {
 	// Check if right side is a FilterExpression (converted from FunctionCallExpr)
 	rightExpr, ok := rightValue.(*FilterExpression)
 	if !ok {
@@ -508,7 +545,7 @@ func tryBuildRightSideFunctionComparison(dialect string, leftColumn string, oper
 	// Determine the column name for the right side expression
 	rightColumnName := ""
 	if rightExpr.Property != "" {
-		rightColumnName = getQuotedColumnName(dialect, rightExpr.Property, entityMetadata)
+		rightColumnName = getFilterColumnName(db, dialect, rightExpr.Property, entityMetadata)
 	}
 
 	rightSQL, rightArgs := buildFunctionSQL(dialect, rightExpr.Operator, rightColumnName, rightExpr.Value)
@@ -541,7 +578,7 @@ func tryBuildRightSideFunctionComparison(dialect string, leftColumn string, oper
 // buildStandardComparison builds the SQL for a standard comparison operation.
 // This handles all comparison operators like =, !=, >, <, IN, LIKE, etc.
 // Note: IN clause size validation is enforced during AST parsing, not here.
-func buildStandardComparison(dialect string, operator FilterOperator, columnName string, value interface{}, entityMetadata *metadata.EntityMetadata) (string, []interface{}) {
+func buildStandardComparison(dialect string, operator FilterOperator, columnName string, value interface{}, entityMetadata *metadata.EntityMetadata, db ...*gorm.DB) (string, []interface{}) {
 	if (dialect == "sqlserver" || dialect == "mssql") && isNonFiniteNumber(value) {
 		// SQL Server's float type cannot represent or bind NaN/±Infinity, and its
 		// columns therefore only ever hold finite values. Fold the comparison to
@@ -553,7 +590,11 @@ func buildStandardComparison(dialect string, operator FilterOperator, columnName
 	// Check if this is a property-to-property comparison
 	// (e.g., "Price gt Cost" should generate "price > cost", not "price > 'Cost'")
 	if valueStr, ok := value.(string); ok && propertyExists(valueStr, entityMetadata) {
-		rightColumnName := getQuotedColumnName(dialect, valueStr, entityMetadata)
+		var queryDB *gorm.DB
+		if len(db) > 0 {
+			queryDB = db[0]
+		}
+		rightColumnName := getFilterColumnName(queryDB, dialect, valueStr, entityMetadata)
 
 		switch operator {
 		case OpEqual:
@@ -867,14 +908,14 @@ func buildComparisonConditionWithDB(db *gorm.DB, dialect string, filter *FilterE
 
 	if filter.Property != "" && entityMetadata != nil {
 		if countExpr, countArgs, ok := buildCollectionCountExpression(dialect, filter.Property, entityMetadata); ok {
-			sql, args := buildStandardComparison(dialect, filter.Operator, countExpr, filter.Value, entityMetadata)
+			sql, args := buildStandardComparison(dialect, filter.Operator, countExpr, filter.Value, entityMetadata, db)
 			return sql, append(countArgs, args...)
 		}
 	}
 
 	// Handle function comparisons (e.g., tolower(Name) eq 'john')
 	if filter.Left != nil && filter.Left.Operator != "" {
-		return buildFunctionComparison(dialect, filter, entityMetadata)
+		return buildFunctionComparison(db, dialect, filter, entityMetadata)
 	}
 
 	// Handle complex type eq null / ne null comparisons
@@ -924,12 +965,12 @@ func buildComparisonConditionWithDB(db *gorm.DB, dialect string, filter *FilterE
 	}
 
 	// Try to build a comparison with a function on the right side (e.g., Name eq tolower('JOHN'))
-	if sql, args, ok := tryBuildRightSideFunctionComparison(dialect, columnName, filter.Operator, filter.Value, entityMetadata); ok {
+	if sql, args, ok := tryBuildRightSideFunctionComparison(db, dialect, columnName, filter.Operator, filter.Value, entityMetadata); ok {
 		return sql, args
 	}
 
 	// Build a standard comparison
-	sql, args := buildStandardComparison(dialect, filter.Operator, columnName, filter.Value, entityMetadata)
+	sql, args := buildStandardComparison(dialect, filter.Operator, columnName, filter.Value, entityMetadata, db)
 
 	return sql, args
 }
@@ -1345,7 +1386,7 @@ func isArithmeticFilterOperator(op FilterOperator) bool {
 }
 
 // buildFunctionComparison builds a comparison with a function on the left side
-func buildFunctionComparison(dialect string, filter *FilterExpression, entityMetadata *metadata.EntityMetadata) (string, []interface{}) {
+func buildFunctionComparison(db *gorm.DB, dialect string, filter *FilterExpression, entityMetadata *metadata.EntityMetadata) (string, []interface{}) {
 	funcExpr := filter.Left
 	var funcSQL string
 	var funcArgs []interface{}
@@ -1364,7 +1405,7 @@ func buildFunctionComparison(dialect string, filter *FilterExpression, entityMet
 			return "", nil
 		}
 	} else {
-		columnName := getQuotedColumnName(dialect, funcExpr.Property, entityMetadata)
+		columnName := getFilterColumnName(db, dialect, funcExpr.Property, entityMetadata)
 		funcSQL, funcArgs = buildFunctionSQL(dialect, funcExpr.Operator, columnName, funcExpr.Value)
 		if funcSQL == "" {
 			return "", nil
@@ -1391,7 +1432,7 @@ func buildFunctionComparison(dialect string, filter *FilterExpression, entityMet
 
 	// Check if right side is a FilterExpression (converted from FunctionCallExpr)
 	if rightFuncExpr, ok := filter.Value.(*FilterExpression); ok {
-		rightColumnName := getQuotedColumnName(dialect, rightFuncExpr.Property, entityMetadata)
+		rightColumnName := getFilterColumnName(db, dialect, rightFuncExpr.Property, entityMetadata)
 		rightFuncSQL, rightFuncArgs := buildFunctionSQL(dialect, rightFuncExpr.Operator, rightColumnName, rightFuncExpr.Value)
 		if rightFuncSQL == "" {
 			return "", nil
@@ -1409,7 +1450,7 @@ func buildFunctionComparison(dialect string, filter *FilterExpression, entityMet
 	// Check if the right side is a property name (for property-to-property comparison like "Price add 0.01 gt Price")
 	if rightPropertyName, ok := filter.Value.(string); ok && propertyExists(rightPropertyName, entityMetadata) {
 		// This is a property-to-property comparison
-		rightColumnName := getQuotedColumnName(dialect, rightPropertyName, entityMetadata)
+		rightColumnName := getFilterColumnName(db, dialect, rightPropertyName, entityMetadata)
 		compSQL := buildTwoOperandComparisonSQL(filter.Operator, funcSQL, rightColumnName)
 		if compSQL == "" {
 			return "", nil
