@@ -75,24 +75,29 @@ func policyQueryFilter(r *http.Request, policy auth.Policy, resource auth.Resour
 	return filterProvider.QueryFilter(buildAuthContext(r), resource, auth.OperationQuery)
 }
 
-func applyPolicyFilter(r *http.Request, policy auth.Policy, resource auth.ResourceDescriptor, queryOptions *query.QueryOptions) error {
-	if queryOptions == nil {
-		return nil
-	}
-	return applyPolicyFilterToExpression(r, policy, resource, &queryOptions.Filter)
-}
-
 // A transformed request has two distinct predicates: the authorization scope
 // on source rows and the client's filter on the result of the transformation.
 type collectionPolicyScope = func(*gorm.DB) *gorm.DB
 
 func (h *EntityHandler) prepareCollectionPolicy(r *http.Request, resource auth.ResourceDescriptor, options *query.QueryOptions, meta *metadata.EntityMetadata, overwrite bool) (collectionPolicyScope, error) {
-	if !query.ShouldUseMapResults(options) {
-		return nil, applyPolicyFilter(r, h.policy, resource, options)
+	if options == nil {
+		return nil, nil
 	}
 	filter, err := policyQueryFilter(r, h.policy, resource)
 	if err != nil || filter == nil {
 		return nil, err
+	}
+	if !query.ShouldUseMapResults(options) {
+		// An overwrite handler owns its data access; retain its existing
+		// predicate AST contract rather than requiring a native SQL model.
+		if !overwrite {
+			filter, err = query.PrepareSourcePolicyFilter(h.db, filter, meta)
+			if err != nil {
+				return nil, err
+			}
+		}
+		options.Filter = query.MergeFilterExpressions(options.Filter, filter)
+		return nil, nil
 	}
 	if overwrite {
 		return nil, fmt.Errorf("row-scoped transformations are not supported by this overwrite handler")
@@ -135,18 +140,6 @@ func applyCollectionScopes(db *gorm.DB, scopes []func(*gorm.DB) *gorm.DB) *gorm.
 	return db
 }
 
-func applyPolicyFilterToExpression(r *http.Request, policy auth.Policy, resource auth.ResourceDescriptor, filter **query.FilterExpression) error {
-	if filter == nil {
-		return nil
-	}
-	policyFilter, err := policyQueryFilter(r, policy, resource)
-	if err != nil {
-		return err
-	}
-	*filter = query.MergeFilterExpressions(*filter, policyFilter)
-	return nil
-}
-
 func (h *EntityHandler) applyPolicyFiltersToExpand(r *http.Request, entityMetadata *metadata.EntityMetadata, expand []query.ExpandOption) error {
 	policy := h.policy
 	if policy == nil || entityMetadata == nil || len(expand) == 0 {
@@ -175,7 +168,7 @@ func (h *EntityHandler) applyPolicyFiltersToExpand(r *http.Request, entityMetada
 		if err != nil {
 			return err
 		}
-		sourceFilter, err := query.PrepareExpandSourceFilter(h.db, policyFilter, targetMetadata)
+		sourceFilter, err := query.PrepareSourcePolicyFilter(h.db, policyFilter, targetMetadata)
 		if err != nil {
 			return fmt.Errorf("cannot authorize expansion %q: %w", expandOpt.NavigationProperty, err)
 		}
