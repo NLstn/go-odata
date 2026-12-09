@@ -1,6 +1,10 @@
 package odata
 
-import "github.com/nlstn/go-odata/internal/auth"
+import (
+	"context"
+
+	"github.com/nlstn/go-odata/internal/auth"
+)
 
 // AuthContext contains authentication and request metadata for authorization decisions.
 type AuthContext = auth.AuthContext
@@ -99,4 +103,13 @@ func (s *Service) SetPolicy(policy Policy) error {
 		s.operationsHandler.SetPolicy(policy)
 	}
 	return nil
+}
+
+// WithAsyncJobOwner binds asynchronous jobs to an authenticated principal and
+// tenant. Call it in trusted middleware or PreRequestHook after verifying the
+// caller, on both submission and monitor requests. Use stable IDs, including
+// the tenant ID for multi-tenant services; do not pass unverified header values.
+// An empty principal disables asynchronous dispatch for that request.
+func WithAsyncJobOwner(ctx context.Context, principal, tenant string) context.Context {
+	return auth.WithAsyncJobOwner(ctx, principal, tenant)
 }

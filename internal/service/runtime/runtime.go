@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nlstn/go-odata/internal/async"
+	"github.com/nlstn/go-odata/internal/auth"
 	"github.com/nlstn/go-odata/internal/observability"
 	"github.com/nlstn/go-odata/internal/preference"
 	servrouter "github.com/nlstn/go-odata/internal/service/router"
@@ -178,6 +179,13 @@ func (rt *Runtime) tryHandleAsync(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 
+	ownerScope, required := auth.AsyncJobOwnership(r.Context())
+	if required && ownerScope == "" {
+		// Prefer is optional. Execute through the ordinary authorization path
+		// when there is no verified identity to bind to a durable result.
+		return false
+	}
+
 	body, err := bufferRequestBody(r)
 	if err != nil {
 		http.Error(w, "failed to buffer request body", http.StatusInternalServerError)
@@ -217,7 +225,7 @@ func (rt *Runtime) tryHandleAsync(w http.ResponseWriter, r *http.Request) bool {
 		}, nil
 	}
 
-	jobOpts := []async.JobOption{}
+	jobOpts := []async.JobOption{async.WithOwnerScope(ownerScope)}
 	if rt.defaultRetryInterval > 0 {
 		jobOpts = append(jobOpts, async.WithRetryAfter(rt.defaultRetryInterval))
 	}

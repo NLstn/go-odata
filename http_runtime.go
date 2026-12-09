@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/nlstn/go-odata/internal/auth"
 	"github.com/nlstn/go-odata/internal/handlers"
 	"github.com/nlstn/go-odata/internal/response"
 	"github.com/nlstn/go-odata/internal/version"
@@ -91,5 +92,11 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request, allowAsync b
 		}
 	}
 
+	if s.asyncManager != nil {
+		principal, roles, claims, scopes := auth.ExtractFromContext(r.Context())
+		if s.policy != nil || principal != nil || len(roles) > 0 || len(claims) > 0 || len(scopes) > 0 {
+			r = r.WithContext(auth.RequireAsyncJobOwner(r.Context()))
+		}
+	}
 	s.runtime.ServeHTTP(w, r, allowAsync)
 }
