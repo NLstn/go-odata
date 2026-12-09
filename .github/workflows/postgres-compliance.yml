@@ -59,7 +59,7 @@ jobs:
         echo "Started complianceserver (pid $!)"
 
     - name: Run compliance suite
-      uses: NLstn/odata-compliance-suite@15256434cca69066cd30fbece0076e1190009e91 # OData 4.02 plus exact Int64 and recent regressions
+      uses: NLstn/odata-compliance-suite@4905c99b6ed533ed6b36fbe782f8a1ca7c3c30cd # OData 4.02, snapshot isolation and exact Int64
       with:
         server: http://localhost:9090
         timeout: 60
