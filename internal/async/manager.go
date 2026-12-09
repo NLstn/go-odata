@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nlstn/go-odata/internal/auth"
 	"gorm.io/gorm"
 )
 
@@ -58,6 +59,7 @@ type Job struct {
 	Error       string
 
 	monitorURL string
+	ownerScope string
 	retryAfter *time.Duration
 
 	cancel  context.CancelFunc
@@ -70,6 +72,11 @@ func WithMonitorURL(url string) JobOption {
 	return func(j *Job) {
 		j.monitorURL = url
 	}
+}
+
+// WithOwnerScope gives a persisted monitor its authenticated caller binding.
+func WithOwnerScope(scope string) JobOption {
+	return func(j *Job) { j.ownerScope = scope }
 }
 
 // WithRetryAfter configures an optional Retry-After header for the job.
@@ -206,6 +213,7 @@ func (m *Manager) StartJob(ctx context.Context, handler Handler, opts ...JobOpti
 
 	record := &JobRecord{
 		ID:                job.ID,
+		OwnerScope:        job.ownerScope,
 		Status:            job.Status,
 		CreatedAt:         job.CreatedAt,
 		UpdatedAt:         job.UpdatedAt,
@@ -413,6 +421,7 @@ func (m *Manager) cleanupExpired() {
 
 // WriteInitialResponse writes the HTTP 202 response acknowledging an async job.
 func WriteInitialResponse(w http.ResponseWriter, job *Job) {
+	w.Header().Set("Cache-Control", "no-store")
 	if job == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return
@@ -449,6 +458,13 @@ type jobSnapshot struct {
 
 // ServeMonitor handles HTTP requests for job status monitoring.
 func (m *Manager) ServeMonitor(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	scope, required := auth.AsyncJobOwnership(r.Context())
+	if required && scope == "" {
+		http.NotFound(w, r)
+		return
+	}
+
 	id := extractJobID(r)
 	if id == "" {
 		http.NotFound(w, r)
@@ -472,6 +488,11 @@ func (m *Manager) ServeMonitor(w http.ResponseWriter, r *http.Request) {
 		}
 		log.Printf("async: failed to load job %s: %v", safeID, err)
 		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	if record.OwnerScope != scope {
+		http.NotFound(w, r)
 		return
 	}
 
@@ -544,6 +565,7 @@ func writeStoredResponse(w http.ResponseWriter, resp *StoredResponse, includeBod
 		return
 	}
 	copyHeader(w.Header(), resp.Header)
+	w.Header().Set("Cache-Control", "no-store")
 	status := resp.StatusCode
 	if status == 0 {
 		status = http.StatusOK

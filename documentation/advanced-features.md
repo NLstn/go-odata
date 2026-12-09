@@ -859,6 +859,18 @@ The development and performance sample servers ship with an `APIKeys` entity tha
 
 ## Asynchronous Processing
 
+For authenticated async requests, call `odata.WithAsyncJobOwner(ctx, principalID,
+tenantID)` after authentication in trusted middleware or a `PreRequestHook`
+on both the original request and the monitor requests. Use stable IDs and
+include the tenant on multi-tenant services. A service policy, or identity
+information supplied through go-odata's auth context keys, requires this
+binding: requests without it run synchronously, and monitor requests without a
+matching binding are hidden. Old unbound jobs are not available under a
+policy. The binding is persisted and applies to polling and cancellation.
+It does not re-run the original request policy after a permission change;
+applications that require immediate revocation should invalidate the caller's
+binding or avoid relying on retained results for that use case.
+
 `go-odata` can run long-running requests asynchronously when clients send `Prefer: respond-async`. Enable it with `Service.EnableAsyncProcessing` and provide a monitor prefix (defaults to `/$async/jobs/`). The helper returns an error because the async manager now persists job state using GORM. The library writes to a reserved `_odata_async_jobs` table so application models remain untouched and finished jobs can be monitored even after a manager restart. For service maintenance, stop admitting new requests
 and call `Service.WaitForAsyncJobs()` from outside an async job before changing
 its backing resources. This replaces `AsyncManager().WaitForActiveJobs()`;
