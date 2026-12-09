@@ -227,8 +227,9 @@ type FilterExpression struct {
 	Left            *FilterExpression
 	Right           *FilterExpression
 	Logical         LogicalOperator
-	IsNot           bool // Indicates if this is a NOT expression
-	maxInClauseSize int  // Maximum allowed size for IN clauses (internal use only)
+	IsNot           bool                  // Indicates if this is a NOT expression
+	maxInClauseSize int                   // Maximum allowed size for IN clauses (internal use only)
+	sourcePolicy    *compiledSourcePolicy // Server-side authorization predicate; never set by the request parser.
 }
 
 // FilterOperator represents filter comparison operators

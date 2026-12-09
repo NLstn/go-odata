@@ -125,7 +125,7 @@ func (h *EntityHandler) parseSingleEntityQueryOptions(r *http.Request) (*query.Q
 		return nil, err
 	}
 
-	if err := applyPolicyFiltersToExpand(r, h.policy, h.metadata, queryOptions.Expand); err != nil {
+	if err := h.applyPolicyFiltersToExpand(r, h.metadata, queryOptions.Expand); err != nil {
 		return nil, &requestError{
 			StatusCode: http.StatusForbidden,
 			ErrorCode:  "Authorization failed",

@@ -147,7 +147,8 @@ func applyPolicyFilterToExpression(r *http.Request, policy auth.Policy, resource
 	return nil
 }
 
-func applyPolicyFiltersToExpand(r *http.Request, policy auth.Policy, entityMetadata *metadata.EntityMetadata, expand []query.ExpandOption) error {
+func (h *EntityHandler) applyPolicyFiltersToExpand(r *http.Request, entityMetadata *metadata.EntityMetadata, expand []query.ExpandOption) error {
+	policy := h.policy
 	if policy == nil || entityMetadata == nil || len(expand) == 0 {
 		return nil
 	}
@@ -170,12 +171,18 @@ func applyPolicyFiltersToExpand(r *http.Request, policy auth.Policy, entityMetad
 			}
 			return fmt.Errorf("expansion %q denied", expandOpt.NavigationProperty)
 		}
-		if err := applyPolicyFilterToExpression(r, policy, resource, &expandOpt.Filter); err != nil {
+		policyFilter, err := policyQueryFilter(r, policy, resource, auth.OperationQuery)
+		if err != nil {
 			return err
 		}
+		sourceFilter, err := query.PrepareExpandSourceFilter(h.db, policyFilter, targetMetadata)
+		if err != nil {
+			return fmt.Errorf("cannot authorize expansion %q: %w", expandOpt.NavigationProperty, err)
+		}
+		expandOpt.Filter = query.MergeFilterExpressions(expandOpt.Filter, sourceFilter)
 
 		if len(expandOpt.Expand) > 0 {
-			if err := applyPolicyFiltersToExpand(r, policy, targetMetadata, expandOpt.Expand); err != nil {
+			if err := h.applyPolicyFiltersToExpand(r, targetMetadata, expandOpt.Expand); err != nil {
 				return err
 			}
 		}

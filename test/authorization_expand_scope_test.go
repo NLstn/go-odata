@@ -1,0 +1,146 @@
+package odata_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"os"
+	"reflect"
+	"testing"
+
+	odata "github.com/nlstn/go-odata"
+	"gorm.io/driver/postgres"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+type ExpansionGroup struct {
+	ID    int             `json:"Id" odata:"key"`
+	Items []ExpansionItem `json:"Items" gorm:"foreignKey:GroupID"`
+}
+
+type ExpansionItem struct {
+	ID      int    `json:"Id" odata:"key"`
+	GroupID int    `json:"GroupId"`
+	Region  string `json:"Region" gorm:"column:storage_region"`
+	Active  bool   `json:"Active"`
+}
+
+func (ExpansionItem) IsAccessibleOnlyViaNavigation() bool { return true }
+
+type expansionScope struct{ filter *odata.FilterExpression }
+
+func (expansionScope) Authorize(odata.AuthContext, odata.ResourceDescriptor, odata.Operation) odata.Decision {
+	return odata.Allow()
+}
+
+func (p expansionScope) QueryFilter(_ odata.AuthContext, resource odata.ResourceDescriptor, _ odata.Operation) (*odata.FilterExpression, error) {
+	if resource.EntitySetName == "ExpansionItems" {
+		return p.filter, nil
+	}
+	return nil, nil
+}
+
+// These authorization checks require a policy installed by the application;
+// the portable OData compliance reference service does not install one.
+func TestAuthorizedExpansionScope(t *testing.T) {
+	testAuthorizedExpansionScope(t, sqlite.Open(":memory:"))
+}
+
+func TestAuthorizedExpansionScopePostgres(t *testing.T) {
+	dsn := os.Getenv("ODATA_AUTH_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("ODATA_AUTH_TEST_POSTGRES_DSN is not configured")
+	}
+	testAuthorizedExpansionScope(t, postgres.Open(dsn))
+}
+
+func testAuthorizedExpansionScope(t *testing.T, dialector gorm.Dialector) {
+	t.Helper()
+	db := openAuthorizationDB(t, dialector)
+	if err := db.AutoMigrate(&ExpansionGroup{}, &ExpansionItem{}); err != nil {
+		t.Fatal(err)
+	}
+	groups := []ExpansionGroup{{ID: 1, Items: []ExpansionItem{
+		{ID: 1, Region: "east", Active: true}, {ID: 2, Region: "west", Active: true},
+		{ID: 3, Region: "north", Active: true}, {ID: 4, Region: "east"},
+	}}, {ID: 2, Items: []ExpansionItem{
+		{ID: 5, Region: "west", Active: true}, {ID: 6, Region: "north", Active: true},
+	}}}
+	if err := db.Create(&groups).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc, err := odata.NewService(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := svc.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := svc.RegisterEntity(&ExpansionGroup{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterEntity(&ExpansionItem{}); err != nil {
+		t.Fatal(err)
+	}
+
+	eq := func(value string) *odata.FilterExpression {
+		return &odata.FilterExpression{Property: "Region", Operator: "eq", Value: value}
+	}
+	allowed := &odata.FilterExpression{Logical: "or", Left: eq("east"), Right: eq("west")}
+	for _, tc := range []struct {
+		name  string
+		top   string
+		scope *odata.FilterExpression
+		want  [][]int
+	}{
+		{"first page", "1", allowed, [][]int{{2}, {5}}},
+		{"larger page", "3", allowed, [][]int{{2, 1}, {5}}},
+		{"no grants", "1", &odata.FilterExpression{Value: false}, [][]int{{}, {}}},
+		{"unrestricted", "1", nil, [][]int{{3}, {6}}},
+		{"unmapped policy property", "1", &odata.FilterExpression{Property: "Unmapped", Operator: "eq", Value: "east"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := svc.SetPolicy(expansionScope{filter: tc.scope}); err != nil {
+				t.Fatal(err)
+			}
+			for _, version := range []string{"4.0", "4.01", "4.02"} {
+				t.Run(version, func(t *testing.T) {
+					params := url.Values{
+						"$select": {"Id"}, "$orderby": {"Id"},
+						"$expand": {"Items($filter=Active eq true;$orderby=Id desc;$top=" + tc.top + ";$select=Id)"},
+					}
+					res := authorizationRequest(svc, http.MethodGet, "/ExpansionGroups?"+params.Encode(), "", map[string]string{
+						"OData-MaxVersion": version,
+					})
+					if tc.want == nil {
+						if res.Code != http.StatusForbidden {
+							t.Fatalf("want forbidden, got HTTP %d: %s", res.Code, res.Body)
+						}
+						return
+					}
+					if res.Code != http.StatusOK {
+						t.Fatalf("want success, got HTTP %d: %s", res.Code, res.Body)
+					}
+					var body struct{ Value []ExpansionGroup }
+					if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+						t.Fatal(err)
+					}
+					got := make([][]int, 0, len(body.Value))
+					for _, row := range body.Value {
+						ids := make([]int, 0, len(row.Items))
+						for _, item := range row.Items {
+							ids = append(ids, item.ID)
+						}
+						got = append(got, ids)
+					}
+					if !reflect.DeepEqual(got, tc.want) {
+						t.Fatalf("expanded item IDs = %v, want %v", got, tc.want)
+					}
+				})
+			}
+		})
+	}
+}

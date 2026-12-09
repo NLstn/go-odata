@@ -188,7 +188,7 @@ func addNavigationJoins(db *gorm.DB, filter *FilterExpression, entityMetadata *m
 
 	var applyJoins func(filter *FilterExpression)
 	applyJoins = func(filter *FilterExpression) {
-		if filter == nil {
+		if filter == nil || filter.sourcePolicy != nil {
 			return
 		}
 
@@ -353,6 +353,9 @@ func buildFilterCondition(dialect string, filter *FilterExpression, entityMetada
 func buildFilterConditionWithDB(db *gorm.DB, dialect string, filter *FilterExpression, entityMetadata *metadata.EntityMetadata) (string, []interface{}) {
 	if filter == nil {
 		return "", nil
+	}
+	if filter.sourcePolicy != nil {
+		return filter.sourcePolicy.sql, filter.sourcePolicy.args
 	}
 
 	if filter.Logical != "" {

@@ -2,6 +2,7 @@ package query
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/nlstn/go-odata/internal/metadata"
 	"gorm.io/gorm"
@@ -14,7 +15,7 @@ func SourcePolicyScope(db *gorm.DB, filter *FilterExpression, meta *metadata.Ent
 	if filter == nil {
 		return nil, nil
 	}
-	sql, args, err := sourcePredicate(getDatabaseDialect(db), filter, meta)
+	sql, args, err := sourcePredicate(getDatabaseDialect(db), filter, meta, "")
 	if err != nil {
 		return nil, err
 	}
@@ -23,25 +24,51 @@ func SourcePolicyScope(db *gorm.DB, filter *FilterExpression, meta *metadata.Ent
 	}, nil
 }
 
-func sourcePredicate(dialect string, f *FilterExpression, meta *metadata.EntityMetadata) (string, []interface{}, error) {
+type compiledSourcePolicy struct {
+	sql  string
+	args []interface{}
+}
+
+// PrepareExpandSourceFilter validates the policy against the child model and
+// binds its values as literals. Keep the original expression for read hooks,
+// but use the compiled predicate wherever the child is loaded.
+func PrepareExpandSourceFilter(db *gorm.DB, filter *FilterExpression, meta *metadata.EntityMetadata) (*FilterExpression, error) {
+	if filter == nil {
+		return nil, nil
+	}
+	if db == nil || meta == nil {
+		return nil, fmt.Errorf("authorization source requires a database and entity metadata")
+	}
+	dialect := getDatabaseDialect(db)
+	table := queryRootTable(db.Session(&gorm.Session{NewDB: true}), meta)
+	sql, args, err := sourcePredicate(dialect, filter, meta, table)
+	if err != nil {
+		return nil, err
+	}
+	result := *filter
+	result.sourcePolicy = &compiledSourcePolicy{sql: "(" + sql + ")", args: slices.Clone(args)}
+	return &result, nil
+}
+
+func sourcePredicate(dialect string, f *FilterExpression, meta *metadata.EntityMetadata, table string) (string, []interface{}, error) {
 	if f == nil {
 		return "", nil, fmt.Errorf("incomplete authorization source predicate")
 	}
 	if f.IsNot {
 		expr := *f
 		expr.IsNot = false
-		sql, args, err := sourcePredicate(dialect, &expr, meta)
+		sql, args, err := sourcePredicate(dialect, &expr, meta, table)
 		return "NOT (" + sql + ")", args, err
 	}
 	if f.Logical != "" {
 		if f.Logical != LogicalAnd && f.Logical != LogicalOr {
 			return "", nil, fmt.Errorf("unsupported logical authorization predicate")
 		}
-		left, lhs, err := sourcePredicate(dialect, f.Left, meta)
+		left, lhs, err := sourcePredicate(dialect, f.Left, meta, table)
 		if err != nil {
 			return "", nil, err
 		}
-		right, rhs, err := sourcePredicate(dialect, f.Right, meta)
+		right, rhs, err := sourcePredicate(dialect, f.Right, meta, table)
 		if err != nil {
 			return "", nil, err
 		}
@@ -49,7 +76,7 @@ func sourcePredicate(dialect string, f *FilterExpression, meta *metadata.EntityM
 		if f.Logical == LogicalOr {
 			op = " OR "
 		}
-		return "(" + left + ")" + op + "(" + right + ")", append(lhs, rhs...), nil
+		return "(" + left + ")" + op + "(" + right + ")", slices.Concat(lhs, rhs), nil
 	}
 	if f.Left != nil || f.Right != nil || f.ValueType == "duration" {
 		return "", nil, fmt.Errorf("unsupported authorization source expression")
@@ -72,7 +99,11 @@ func sourcePredicate(dialect string, f *FilterExpression, meta *metadata.EntityM
 		return "", nil, fmt.Errorf("unsupported authorization source operator")
 	}
 	// The application supplies literal values, not identifiers or computed aliases.
-	sql, args := buildStandardComparison(dialect, f.Operator, getQuotedColumnName(dialect, f.Property, meta), f.Value, nil)
+	column := getQuotedColumnName(dialect, f.Property, meta)
+	if table != "" {
+		column = quoteTableName(dialect, table) + "." + quoteIdent(dialect, prop.ColumnName)
+	}
+	sql, args := buildStandardComparison(dialect, f.Operator, column, f.Value, nil)
 	if sql == "" {
 		return "", nil, fmt.Errorf("could not compile authorization source predicate")
 	}
