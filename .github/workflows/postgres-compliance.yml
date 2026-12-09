@@ -59,7 +59,7 @@ jobs:
         echo "Started complianceserver (pid $!)"
 
     - name: Run compliance suite
-      uses: NLstn/odata-compliance-suite@4905c99b6ed533ed6b36fbe782f8a1ca7c3c30cd # OData 4.02, snapshot isolation and exact Int64
+      uses: NLstn/odata-compliance-suite@7ef60cd2ddf4ab96606139d667c66c036d13c9cd # OData 4.02, snapshot isolation and exact Int64
       with:
         server: http://localhost:9090
         timeout: 60
@@ -75,7 +75,7 @@ jobs:
         echo "Started non-UTC PostgreSQL session (pid $!)"
 
     - name: Verify DateTimeOffset with a non-UTC PostgreSQL session
-      uses: NLstn/odata-compliance-suite@498fcf5a4a19a54560345a6842e3ea1242109f23 # Offset-aware DateTimeOffset assertions (PR #103)
+      uses: NLstn/odata-compliance-suite@7ef60cd2ddf4ab96606139d667c66c036d13c9cd # Offset-aware DateTimeOffset assertions (PR #103)
       with:
         server: http://localhost:9091
         pattern: 11.3.2_filter_date_functions
