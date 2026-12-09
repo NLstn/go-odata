@@ -40,8 +40,9 @@ type entityFieldEntry struct {
 	// isEnum/isBinary pre-classify the field so the direct struct writer avoids a
 	// per-field metadata check. isEnum mirrors enumOrRaw's condition; isBinary is
 	// true only for []byte fields (Edm.Binary), which serialize as base64url.
-	isEnum   bool
-	isBinary bool
+	isEnum             bool
+	isBinary           bool
+	isStringCollection bool
 	// quotedKey is the pre-rendered JSON object key including quotes and the colon,
 	// e.g. `"Name":`. The direct writer emits it with a single buf.Write instead of
 	// re-quoting and re-scanning the (static) key for escapes on every row. It is
@@ -79,6 +80,7 @@ func getEntityFieldPlan(md *internalMetadata.EntityMetadata, t reflect.Type) *en
 		}
 		fp := byName[info.Name]
 		e.fullProp = fp
+		e.isStringCollection = fp != nil && fp.IsStringCollection
 		if fp != nil && fp.IsNavigationProp {
 			e.navProp = &PropertyMetadata{
 				Name:              fp.Name,

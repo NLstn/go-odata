@@ -410,6 +410,13 @@ Go types are automatically mapped to EDM types in the OData metadata:
 
 Properties tagged with `odata:"untyped"` are always reported as `Edm.Untyped` in the metadata document regardless of their Go type.
 
+A named `[]string` type with a `database/sql.Scanner` and `driver.Valuer` is exposed as
+`Collection(Edm.String)` when it uses Go's default JSON encoding. Its GORM type hints still
+control storage (for example, PostgreSQL `text[]`); they do not control the OData metadata.
+A nil slice, including one scanned from SQL NULL, is returned as `[]`. The items are
+non-nullable strings; this mapping does not cover nullable elements or custom JSON/text
+marshalers.
+
 ## Computed and Excluded Fields
 
 Use special `odata` tags to handle struct fields that have no corresponding database column, or that you want to hide from the OData API entirely.

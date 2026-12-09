@@ -104,6 +104,9 @@ func (h *MetadataHandler) sortedTypeDefinitions(model metadataModel) []namedType
 }
 
 func (h *MetadataHandler) propertyEdmType(model metadataModel, prop *metadata.PropertyMetadata) string {
+	if prop.IsStringCollection {
+		return "Edm.String"
+	}
 	if prop.IsEnum && prop.EnumTypeName != "" {
 		return model.qualifiedTypeName(prop.EnumTypeName)
 	}
@@ -125,6 +128,9 @@ func (h *MetadataHandler) propertyEdmType(model metadataModel, prop *metadata.Pr
 }
 
 func (h *MetadataHandler) propertyNullable(prop *metadata.PropertyMetadata) (value bool, include bool) {
+	if prop.IsStringCollection {
+		return false, true // collection nullability describes its individual string items
+	}
 	if prop.Nullable != nil {
 		return *prop.Nullable, true
 	}

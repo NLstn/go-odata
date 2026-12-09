@@ -138,6 +138,8 @@ type PropertyMetadata struct {
 	// function arguments against the property's declared type rather than just
 	// its Go reflect.Kind. Empty for navigation properties and complex types.
 	EdmType PrimitiveType
+	// IsStringCollection declares a database-backed collection of non-null Edm.String items.
+	IsStringCollection bool
 	// Binary properties
 	ContentType string // MIME type for binary properties (e.g., "image/svg+xml"), used when serving /$value
 	// Stream properties
@@ -527,6 +529,8 @@ func analyzeField(field reflect.StructField, metadata *EntityMetadata) (Property
 	if !property.IsNavigationProp && !property.IsComplexType && !property.IsUntyped {
 		if typeDefInfo != nil {
 			property.EdmType = typeDefInfo.UnderlyingType
+		} else if !property.IsEnum && !property.IsTypeDefinition && !property.IsStream && !property.IsKey && isDatabaseStringCollection(fieldType) {
+			property.IsStringCollection = true
 		} else if !property.IsEnum {
 			if edmType, err := PrimitiveTypeFromGoType(fieldType); err == nil {
 				property.EdmType = edmType

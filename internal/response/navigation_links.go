@@ -483,6 +483,9 @@ func BuildExpandedCollectionNextLink(baseURL, entitySetName, keySegment, jsonNam
 // prop is the field's already-resolved full property metadata (nil if unavailable), so callers
 // that already looked it up don't pay for a second map lookup here.
 func enumOrRaw(v reflect.Value, prop *internalMetadata.PropertyMetadata) interface{} {
+	if prop != nil && prop.IsStringCollection {
+		return StringCollectionJSONValue(v)
+	}
 	if prop != nil && prop.IsEnum && len(prop.EnumMembers) > 0 {
 		switch v.Kind() {
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:

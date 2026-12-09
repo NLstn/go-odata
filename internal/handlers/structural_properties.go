@@ -134,9 +134,11 @@ func (h *EntityHandler) writePropertyResponse(w http.ResponseWriter, r *http.Req
 	// Get metadata level to determine which fields to include
 	metadataLevel := response.GetODataMetadataLevel(r)
 
-	odataResponse := map[string]interface{}{
-		"value": response.EncodeEdmBinary(fieldValue.Interface()),
+	value := response.EncodeEdmBinary(fieldValue.Interface())
+	if prop.IsStringCollection {
+		value = response.StringCollectionJSONValue(fieldValue)
 	}
+	odataResponse := map[string]interface{}{"value": value}
 
 	// Only include @odata.context for minimal and full metadata (not for none)
 	if metadataLevel != "none" {
