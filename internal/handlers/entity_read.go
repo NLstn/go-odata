@@ -374,11 +374,15 @@ func (h *EntityHandler) HandleCollectionRef(w http.ResponseWriter, r *http.Reque
 		results = h.trimResults(results, *queryOptions.Top)
 	}
 
+	pageLimit := h.afterReadPageLimit(queryOptions)
 	if override, hasOverride, afterErr := callAfterReadCollection(h.metadata, r, queryOptions, results); afterErr != nil {
 		h.writeHookError(w, r, afterErr, http.StatusForbidden, "Authorization failed")
 		return
 	} else if hasOverride {
-		results = h.capOverrideResults(override)
+		if !h.validateAfterReadPage(w, r, override, pageLimit) {
+			return
+		}
+		results = override
 	}
 
 	// Build entity IDs for each entity

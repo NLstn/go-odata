@@ -119,6 +119,13 @@ the filtered collection before paging. A collection overwrite must honor the
 bounded `QueryOptions.Top` and `Skip` at its data source. It can return one
 extra row to signal that another page exists.
 
+An after-read collection hook runs on the current page. Use it to change
+values or remove rows without changing the source order; the continuation
+still follows the original query. If the replacement exceeds the effective
+page size (including a smaller client limit), the server returns HTTP 500
+instead of trimming the replacement and losing rows. Use a collection
+overwrite for a custom data source that needs to paginate its own data.
+
 The page limit counts outer entities. Expanded rows, change feeds, custom
 operations and intermediate work such as aggregation can require separate
 budgets. Limit request bodies, request rates and concurrent HTTP requests

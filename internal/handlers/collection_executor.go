@@ -87,10 +87,14 @@ func (h *EntityHandler) executeCollectionQuery(w http.ResponseWriter, r *http.Re
 	}
 
 	if ctx.AfterRead != nil {
+		pageLimit := h.afterReadPageLimit(queryOptions)
 		if override, hasOverride, hookErr := ctx.AfterRead(queryOptions, results); !h.handleCollectionError(w, r, hookErr, http.StatusForbidden, "Authorization failed") {
 			return
 		} else if hasOverride {
-			results = h.capOverrideResults(override)
+			if !h.validateAfterReadPage(w, r, override, pageLimit) {
+				return
+			}
+			results = override
 		}
 	}
 
