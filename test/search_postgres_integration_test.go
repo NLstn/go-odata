@@ -156,29 +156,32 @@ func TestPostgresIntegrationSearch_WithSearchableFields(t *testing.T) {
 			name:           "Search with special characters (quotes)",
 			path:           "/PostgresSearchTestProducts?$search=laptop%27s",
 			expectedStatus: http.StatusOK,
-			expectedCount:  0, // May not match but should handle gracefully
+			expectedCount:  1,
+			expectedIDs:    []uint{1},
 			description:    "Should handle single quotes without errors",
 		},
 		{
 			name:           "Search with special characters (semicolon)",
 			path:           "/PostgresSearchTestProducts?$search=laptop%3Bdesktop",
 			expectedStatus: http.StatusOK,
-			expectedCount:  0, // plainto_tsquery removes special chars
+			expectedCount:  0,
 			description:    "Should handle semicolons without SQL injection",
 		},
 		{
 			name:           "Search with OR operator",
 			path:           "/PostgresSearchTestProducts?$search=laptop%20OR%20wireless",
 			expectedStatus: http.StatusOK,
-			// plainto_tsquery treats OR as a regular word, not an operator
-			description: "Should handle OR as text, not SQL operator",
+			expectedCount:  2,
+			expectedIDs:    []uint{1, 3},
+			description:    "Should match either search term",
 		},
 		{
 			name:           "Search with AND operator",
 			path:           "/PostgresSearchTestProducts?$search=laptop%20AND%20professional",
 			expectedStatus: http.StatusOK,
-			// plainto_tsquery treats AND as a regular word, not an operator
-			description: "Should handle AND as text, not SQL operator",
+			expectedCount:  1,
+			expectedIDs:    []uint{1},
+			description:    "Should match both search terms",
 		},
 	}
 

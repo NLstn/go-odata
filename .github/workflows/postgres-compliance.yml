@@ -49,6 +49,20 @@ jobs:
         check-latest: true
         go-version: '1.26'
 
+    # The aggregation and literal tests both seed AuditParent ID 1.
+    # Give each fixture a fresh database separate from the compliance server.
+    - name: Test PostgreSQL authorization policies
+      env:
+        PGHOST: localhost
+        PGUSER: odata
+        PGPASSWORD: odata_test
+        ODATA_AUTH_TEST_POSTGRES_DSN: "dbname=odata_auth sslmode=disable"
+        ODATA_POLICY_LITERAL_POSTGRES_DSN: "dbname=odata_literals sslmode=disable"
+      run: |
+        createdb odata_auth
+        createdb odata_literals
+        go test -count=1 -v ./test -run '^Test(AuthorizedAggregationSource|AuthorizedExpansionScope|CollectionPolicyBindsStringLiterals)Postgres$'
+
     - name: Build compliance server
       run: cd cmd/complianceserver && go build -o "$RUNNER_TEMP/complianceserver" .
 
