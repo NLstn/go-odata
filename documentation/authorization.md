@@ -23,7 +23,9 @@ go-odata provides a flexible authorization framework that allows you to control 
 2. **Auth Context**: Contains authentication information (principal, roles, claims, scopes) and request metadata
 3. **PreRequestHook**: Populates the auth context from incoming requests
 
-The authorization framework automatically checks permissions for all operations including:
+A new service has no authorization policy. Install authentication and call
+`SetPolicy` before serving private data. A nil policy allows requests through
+the policy layer. The framework checks a registered policy for these operations.
 - CRUD operations (Create, Read, Update, Delete)
 - Query operations (List, Filter, Sort)
 - Metadata access
@@ -47,8 +49,8 @@ func (p *MyPolicy) Authorize(
     resource odata.ResourceDescriptor,
     operation odata.Operation,
 ) odata.Decision {
-    // Make authorization decision based on context and operation
-    return odata.Allow()
+    // Add explicit grants for allowed operations and resources.
+    return odata.Deny("Forbidden")
 }
 ```
 
@@ -63,8 +65,8 @@ service.SetPreRequestHook(func(r *http.Request) (context.Context, error) {
     
     // Validate token and extract claims (your JWT validation logic)
     claims, err := validateJWT(token)
-    if err != nil {
-        return nil, err
+    if err != nil || claims.UserID == "" {
+        return nil, errors.New("authentication failed")
     }
     
     // Store auth data using standard context keys
@@ -145,7 +147,11 @@ func (p *RoleBasedPolicy) Authorize(
     resource odata.ResourceDescriptor,
     op odata.Operation,
 ) odata.Decision {
-    // Allow metadata operations
+    if ctx.Principal == nil {
+        return odata.Deny("Authentication required")
+    }
+
+    // Only expose metadata to authenticated users in this example.
     if op == odata.OperationMetadata {
         return odata.Allow()
     }
@@ -168,43 +174,46 @@ func (p *RoleBasedPolicy) Authorize(
 
 ### Row-Level Security with Query Filters
 
-Use `QueryFilterProvider` to automatically filter query results based on user permissions:
+This read-only example permits collection queries on `Orders`. It assumes the
+authentication hook has verified both the user ID and the user's membership in
+the tenant. Both IDs are nonempty strings. A missing, empty or malformed claim
+must deny access. Returning `nil, nil` from `QueryFilter` would leave the
+collection without a tenant restriction.
 
 ```go
 type TenantPolicy struct{}
 
-func (p *TenantPolicy) Authorize(
-    ctx odata.AuthContext,
-    resource odata.ResourceDescriptor,
-    op odata.Operation,
-) odata.Decision {
-    // Basic authorization
-    if ctx.Principal == nil {
-        return odata.Deny("Authentication required")
+func tenantID(ctx odata.AuthContext) (string, bool) {
+    user, _ := ctx.Principal.(string)
+    tenant, _ := ctx.Claims["tenant_id"].(string)
+    return tenant, strings.TrimSpace(user) != "" && strings.TrimSpace(tenant) != ""
+}
+
+func (TenantPolicy) Authorize(ctx odata.AuthContext, resource odata.ResourceDescriptor, op odata.Operation) odata.Decision {
+    _, ok := tenantID(ctx)
+    if !ok || resource.EntitySetName != "Orders" || op != odata.OperationQuery || len(resource.KeyValues) != 0 {
+        return odata.Deny("Forbidden")
     }
     return odata.Allow()
 }
 
-// QueryFilter adds a filter to restrict results to the user's tenant
-func (p *TenantPolicy) QueryFilter(
-    ctx odata.AuthContext,
-    resource odata.ResourceDescriptor,
-    op odata.Operation,
-) (*odata.FilterExpression, error) {
-    // Extract tenant ID from claims
-    tenantID, ok := ctx.Claims["tenant_id"]
-    if !ok {
-        return nil, nil
+func (TenantPolicy) QueryFilter(ctx odata.AuthContext, resource odata.ResourceDescriptor, op odata.Operation) (*odata.FilterExpression, error) {
+    tenant, ok := tenantID(ctx)
+    if !ok || resource.EntitySetName != "Orders" || op != odata.OperationQuery {
+        return nil, errors.New("forbidden")
     }
-    
-    // Return filter: tenantId eq '{tenant_id}'
     return &odata.FilterExpression{
-        Property: "tenantId",
+        Property: "TenantID",
         Operator: "eq",
-        Value:    tenantID,
+        Value:    tenant,
     }, nil
 }
 ```
+
+Register `TenantPolicy{}` with `service.SetPolicy`. Match `TenantID` to the
+stored property on your model. Add explicit ownership checks before granting
+access by key or enabling writes. Derive the tenant on new records from the
+verified identity and prevent changes to it on update.
 
 The query filter is automatically applied to all collection queries and combined with user-specified filters using AND logic.
 
@@ -388,19 +397,25 @@ ctx = context.WithValue(ctx, odata.ScopesContextKey, []string{"read", "write"})
 
 ## Best Practices
 
-### 1. Always Allow Metadata Operations
+### 1. Choose who can discover the schema
 
-Metadata is generally not sensitive and clients need it to discover the API:
+Metadata reveals entity names and properties. Grant discovery explicitly when clients need it.
 
 ```go
-if op == odata.OperationMetadata {
+if op == odata.OperationMetadata && ctx.Principal != nil {
     return odata.Allow()
 }
 ```
 
 ### 2. Return 401 vs 403 Correctly
 
-The framework automatically returns:
+A `PreRequestHook` error stops processing and returns a generic 403, including
+for batch changesets. The service logs the error at debug level. Keep tokens,
+credentials and personal data out of errors. Policy denial reasons are visible
+to clients, so use a generic reason and log diagnostics privately.
+
+When an entity policy denies access, the response depends on the header.
+
 - `401 Unauthorized` when no `Authorization` header is present
 - `403 Forbidden` when authentication is present but authorization fails
 

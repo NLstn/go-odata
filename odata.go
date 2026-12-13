@@ -84,7 +84,8 @@ type KeyGenerator func(context.Context) (interface{}, error)
 //
 // The hook receives the HTTP request and can modify it or extract information from it.
 // Return a modified context to pass values to downstream handlers, or nil to use the
-// original request context. Return an error to abort the request with HTTP 403 Forbidden.
+// original request context. Errors produce a generic HTTP 403 response.
+// The service logs errors at debug level. Keep credentials out of errors.
 //
 // The PreRequestHook is called:
 //   - For each single HTTP request to the service
@@ -98,11 +99,11 @@ type KeyGenerator func(context.Context) (interface{}, error)
 //	service.SetPreRequestHook(func(r *http.Request) (context.Context, error) {
 //	    token := r.Header.Get("Authorization")
 //	    if token == "" {
-//	        return nil, nil // Allow anonymous access
+//	        return nil, errors.New("authentication required")
 //	    }
 //	    user, err := validateToken(token)
 //	    if err != nil {
-//	        return nil, fmt.Errorf("invalid token: %w", err)
+//	        return nil, errors.New("invalid token")
 //	    }
 //	    return context.WithValue(r.Context(), userKey, user), nil
 //	})
@@ -886,11 +887,11 @@ func (s *Service) AsyncMonitorPrefix() string {
 //	err := service.SetPreRequestHook(func(r *http.Request) (context.Context, error) {
 //	    token := r.Header.Get("Authorization")
 //	    if token == "" {
-//	        return nil, nil // Allow anonymous access
+//	        return nil, errors.New("authentication required")
 //	    }
 //	    user, err := validateAndParseToken(token)
 //	    if err != nil {
-//	        return nil, fmt.Errorf("authentication failed: %w", err)
+//	        return nil, errors.New("authentication failed")
 //	    }
 //	    return context.WithValue(r.Context(), userContextKey, user), nil
 //	})

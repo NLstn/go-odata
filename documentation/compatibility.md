@@ -52,6 +52,8 @@ receive `412 Precondition Failed` before the operation runs.
   methods can still compile on an entity even when the upgraded service no
   longer calls them. Before deploying, explicitly retest tenant isolation
   and response redaction if either depended on read hooks.
+- **Authentication** errors from pre-request hooks now return a generic 403.
+  Clients should use HTTP status codes instead of parsing error details.
 - **SQLite:** call `github.com/nlstn/go-odata/sqlite.Configure(db)` explicitly
   to retain library-provided SQLite function and pragma setup. See the
   [README quickstart](../README.md#quick-start).

@@ -82,7 +82,10 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request, allowAsync b
 	if s.preRequestHook != nil {
 		ctx, err := s.preRequestHook(r)
 		if err != nil {
-			if writeErr := response.WriteError(w, r, http.StatusForbidden, "Forbidden", err.Error()); writeErr != nil {
+			if s.logger != nil {
+				s.logger.DebugContext(r.Context(), "Pre-request hook denied request", "error", err)
+			}
+			if writeErr := response.WriteError(w, r, http.StatusForbidden, "Forbidden", ""); writeErr != nil {
 				http.Error(w, writeErr.Error(), http.StatusInternalServerError)
 			}
 			return
