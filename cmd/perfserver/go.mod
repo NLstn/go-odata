@@ -1,6 +1,6 @@
 module github.com/NLstn/go-odata/perfserver
 
-go 1.26.0
+go 1.26.12
 
 replace github.com/nlstn/go-odata => ../../
 

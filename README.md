@@ -20,7 +20,7 @@ go get github.com/nlstn/go-odata@v1.0.0
 
 ## Quick Start
 
-You'll need Go 1.26 or later and a C compiler for the SQLite driver. This example
+You'll need Go 1.26.12 or later and a C compiler for the SQLite driver. This example
 keeps its data in memory and listens only on localhost.
 
 ```bash
@@ -247,7 +247,7 @@ The documented public API is covered by the [1.x compatibility policy](documenta
 
 ## Requirements
 
-- Go 1.26 or later
+- Go 1.26.12 or later
 - GORM-compatible database driver
 
 ## Supported Databases

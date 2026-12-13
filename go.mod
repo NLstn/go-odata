@@ -1,7 +1,7 @@
 // Module github.com/nlstn/go-odata implements the OData v4.01 specification.
 module github.com/nlstn/go-odata
 
-go 1.26.0
+go 1.26.12
 
 require (
 	github.com/cespare/xxhash/v2 v2.3.0

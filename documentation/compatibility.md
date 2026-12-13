@@ -42,7 +42,7 @@ receive `412 Precondition Failed` before the operation runs.
 
 ## Upgrading from v0.12.0
 
-- **Go toolchain:** the minimum is Go 1.26 (was Go 1.25).
+- **Go toolchain:** build with Go 1.26.12 or later. On the Go 1.27 branch, use at least 1.27.5.
 - **Read hooks:** migrate legacy `ReadHook` methods to the documented
   `ReadHookGeneric` methods. They have different names and the before-read
   methods no longer return GORM scopes. For row-level access restrictions,
