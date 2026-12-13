@@ -33,6 +33,7 @@ type Runtime struct {
 	asyncQueue           chan struct{}
 	asyncMonitorPrefix   string
 	defaultRetryInterval time.Duration
+	requestTimeout       time.Duration
 
 	// observability holds the OpenTelemetry configuration
 	observability *observability.Config
@@ -44,6 +45,18 @@ func New(router *servrouter.Router, logger Logger) *Runtime {
 		router: router,
 		logger: logger,
 	}
+}
+
+// SetRequestTimeout sets the deadline for request processing and detached jobs.
+func (rt *Runtime) SetRequestTimeout(timeout time.Duration) {
+	rt.requestTimeout = timeout
+}
+
+func (rt *Runtime) requestContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if rt.requestTimeout > 0 {
+		return context.WithTimeout(ctx, rt.requestTimeout)
+	}
+	return context.WithCancel(ctx)
 }
 
 // SetRouter updates the router used to dispatch requests.
@@ -85,6 +98,10 @@ func (rt *Runtime) ServeHTTP(w http.ResponseWriter, r *http.Request, allowAsync 
 		http.Error(w, "service router not initialized", http.StatusInternalServerError)
 		return
 	}
+
+	ctx, cancel := rt.requestContext(r.Context())
+	defer cancel()
+	r = r.WithContext(ctx)
 
 	// If server timing is enabled, wrap the request handling with server-timing middleware
 	if rt.observability != nil && rt.observability.ServerTimingEnabled() {
@@ -204,7 +221,7 @@ func (rt *Runtime) tryHandleAsync(w http.ResponseWriter, r *http.Request) bool {
 	handler := func(ctx context.Context) (*async.StoredResponse, error) {
 		defer queueToken.release()
 
-		reqCtx, cancel := context.WithCancel(ctx)
+		reqCtx, cancel := rt.requestContext(ctx)
 		defer cancel()
 
 		cloned := r.Clone(reqCtx)

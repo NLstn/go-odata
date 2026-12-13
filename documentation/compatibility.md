@@ -65,6 +65,9 @@ receive `412 Precondition Failed` before the operation runs.
   stop admitting new requests before calling `WaitForAsyncJobs()`. Use the
   HTTP monitor URL for job status and `Service.Close()` for shutdown. Retain the
   `ObservabilityConfig` and providers passed to `SetObservability` in your app.
+- **Resource limits** now default to 1,000 rows per collection page, a 30-second
+  processing deadline and 16 concurrent async jobs. Follow continuation links
+  and tune [resource limits](server-configuration.md#resource-limits) for long-running work.
 - **Removed helpers:** `TransactionFromContext` and the unused
   `ObservabilityConfig.EnableQueryOptionTracing` field are no longer public.
   Code relying on transaction access should be reviewed before upgrading

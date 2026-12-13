@@ -7,6 +7,7 @@ import (
 
 	"github.com/nlstn/go-odata/internal/auth"
 	"github.com/nlstn/go-odata/internal/etag"
+	"github.com/nlstn/go-odata/internal/preference"
 	"github.com/nlstn/go-odata/internal/query"
 	"github.com/nlstn/go-odata/internal/response"
 	"go.opentelemetry.io/otel/trace"
@@ -345,6 +346,10 @@ func (h *EntityHandler) HandleCollectionRef(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if pref := preference.ParsePrefer(r); pref.MaxPageSize != nil {
+		h.applyMaxPageSize(queryOptions, *pref.MaxPageSize)
+	}
+	h.capPageSize(queryOptions)
 	// Get the total count if $count=true is specified
 	var scopes []collectionPolicyScope
 	if source != nil {
@@ -363,7 +368,7 @@ func (h *EntityHandler) HandleCollectionRef(w http.ResponseWriter, r *http.Reque
 	}
 
 	// Calculate next link if pagination is active and trim results if needed
-	nextLink, needsTrimming := h.calculateNextLink(queryOptions, results, r)
+	nextLink, needsTrimming := calculateNextLink(h.metadata, queryOptions, results, r)
 	if needsTrimming && queryOptions.Top != nil {
 		// Trim the results to $top (we fetched $top + 1 to check for more pages)
 		results = h.trimResults(results, *queryOptions.Top)
@@ -373,7 +378,7 @@ func (h *EntityHandler) HandleCollectionRef(w http.ResponseWriter, r *http.Reque
 		h.writeHookError(w, r, afterErr, http.StatusForbidden, "Authorization failed")
 		return
 	} else if hasOverride {
-		results = override
+		results = h.capOverrideResults(override)
 	}
 
 	// Build entity IDs for each entity

@@ -68,6 +68,7 @@ func TestNavigationPropertyQueryOptions(t *testing.T) {
 	tests := []struct {
 		name           string
 		url            string
+		prefer         string
 		expectedStatus int
 		validate       func(t *testing.T, body []byte)
 	}{
@@ -166,7 +167,8 @@ func TestNavigationPropertyQueryOptions(t *testing.T) {
 		},
 		{
 			name:           "Navigation property with $top",
-			url:            "/Products(1)/Descriptions?%24top=2",
+			url:            "/Products(1)/Descriptions?%24top=3",
+			prefer:         "odata.maxpagesize=2",
 			expectedStatus: http.StatusOK,
 			validate: func(t *testing.T, body []byte) {
 				var response map[string]interface{}
@@ -186,6 +188,9 @@ func TestNavigationPropertyQueryOptions(t *testing.T) {
 				parsed, err := url.Parse(nextLink)
 				if err != nil {
 					t.Fatalf("Failed to parse @odata.nextLink: %v", err)
+				}
+				if parsed.Query().Get("$top") != "1" {
+					t.Fatalf("Expected one remaining description in %s", nextLink)
 				}
 				if token := parsed.Query().Get("$skiptoken"); token == "" {
 					t.Fatalf("Expected $skiptoken query parameter in nextLink, got %s", nextLink)
@@ -237,6 +242,9 @@ func TestNavigationPropertyQueryOptions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tt.url, nil)
+			if tt.prefer != "" {
+				req.Header.Set("Prefer", tt.prefer)
+			}
 			w := httptest.NewRecorder()
 			service.ServeHTTP(w, req)
 

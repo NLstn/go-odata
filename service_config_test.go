@@ -13,6 +13,22 @@ import (
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
 
+func TestResourceDefaults(t *testing.T) {
+	db := setupTestDB(t)
+	for _, cfg := range []ServiceConfig{{}, {MaxPageSize: -1, RequestTimeout: -time.Second}} {
+		service, err := NewServiceWithConfig(db, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if service.maxPageSize != DefaultMaxPageSize || service.db.DefaultContextTimeout != DefaultRequestTimeout {
+			t.Fatalf("unexpected defaults: page size %d, timeout %v", service.maxPageSize, service.db.DefaultContextTimeout)
+		}
+		if err := service.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // TestSetLogger verifies custom logger configuration
 func TestSetLogger(t *testing.T) {
 	db := setupTestDB(t)
@@ -156,6 +172,10 @@ func TestEnableAsyncProcessing(t *testing.T) {
 	err = service2.EnableAsyncProcessing(AsyncConfig{})
 	if err != nil {
 		t.Fatalf("Failed to enable async with defaults: %v", err)
+	}
+
+	if cap(service2.asyncQueue) != DefaultMaxQueueSize || cap(service.asyncQueue) != 10 {
+		t.Fatalf("unexpected async limits: default=%d custom=%d", cap(service2.asyncQueue), cap(service.asyncQueue))
 	}
 
 	// Verify default monitor prefix
