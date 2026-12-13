@@ -48,9 +48,9 @@ Before contributing, ensure you have the following installed:
 
 ### Required
 
-- **Go 1.26 or later**: Match the minimum Go version in `go.mod`.
+- **Go 1.26.12 or later**: Match the minimum Go version in `go.mod`.
   ```bash
-  go version  # Should show 1.26.0 or higher
+  go version  # Should show 1.26.12 or higher
   ```
 
 - **golangci-lint**: For code linting
