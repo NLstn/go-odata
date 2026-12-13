@@ -6,6 +6,7 @@ This guide covers how to configure and integrate the go-odata service into your 
 
 - [Basic Setup](#basic-setup)
 - [Customizing the Metadata Namespace](#customizing-the-metadata-namespace)
+- [Resource limits](#resource-limits)
 - [Default Max Top Configuration](#default-max-top-configuration)
 - [Service as Handler](#service-as-handler)
 - [Custom Path Mounting](#custom-path-mounting)
@@ -85,6 +86,51 @@ if err := service.SetNamespace("Contoso.Sales"); err != nil {
 service.RegisterEntity(&Product{})
 ```
 
+## Resource limits
+
+`NewService` and `NewServiceWithConfig` apply the following defaults. A zero
+or negative setting selects the default.
+
+| Setting | Default | Scope |
+| --- | ---: | --- |
+| `MaxPageSize` | 1,000 | Rows per entity collection page, including navigation collections and references |
+| `RequestTimeout` | 30 seconds | Request dispatch and each detached async worker |
+| `MaxBatchSize` | 100 | Operations in a batch |
+| `MaxExpandDepth` | 10 | Nested expansion levels |
+| `MaxInClauseSize` | 1,000 | Values in a single IN clause |
+| `AsyncConfig.MaxQueueSize` | 16 | Simultaneous background jobs when async processing is enabled |
+
+```go
+service, err := odata.NewServiceWithConfig(db, odata.ServiceConfig{
+    MaxPageSize:    200,
+    RequestTimeout: 10 * time.Second,
+    MaxBatchSize:   20,
+    MaxExpandDepth: 3,
+})
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+Follow `@odata.nextLink` to retrieve additional pages. The server applies
+`MaxPageSize` even when the client supplies a larger `$top` or page preference.
+A smaller `$top` limits the total number of rows across pages. Counts refer to
+the filtered collection before paging. A collection overwrite must honor the
+bounded `QueryOptions.Top` and `Skip` at its data source. It can return one
+extra row to signal that another page exists.
+
+The page limit counts outer entities. Expanded rows, change feeds, custom
+operations and intermediate work such as aggregation can require separate
+budgets. Limit request bodies, request rates and concurrent HTTP requests
+at the server or gateway.
+
+Request deadlines are cooperative. The runtime starts the timeout after the
+pre-request hook and preserves earlier deadlines. Set a deadline for authentication
+in middleware. Pass the request context to custom database and network calls.
+The service sets a fallback GORM timeout on its own session and respects a
+shorter configured GORM timeout. Configure database statement timeouts for
+drivers that cannot interrupt running queries.
+
 ## Default Max Top Configuration
 
 You can configure default limits on the number of results returned when no explicit `$top` is provided by the client. This is useful to prevent clients from requesting large result sets that could impact performance.
@@ -122,15 +168,13 @@ service.SetEntityDefaultMaxTop("Orders", 200)   // Orders limited to 200
 
 The library applies limits in the following priority order (highest to lowest):
 
-1. **Explicit `$top` in the request** - Always takes precedence
-2. **`Prefer: odata.maxpagesize` header** - Client preference
-3. **Entity-level default** - Set via `SetEntityDefaultMaxTop()`
-4. **Service-level default** - Set via `SetDefaultMaxTop()`
-5. **No limit** - If none of the above are set
+1. Use the smaller of an explicit `$top` and a requested `odata.maxpagesize` when both are supplied.
+2. If neither is supplied, use the entity default, then the service default.
+3. Apply the server ceiling `MaxPageSize` in all cases, including when no default is configured.
 
 ### Removing Defaults
 
-Pass `0` or a negative value to remove a default limit:
+Pass `0` or a negative value to remove a default. The page ceiling still applies.
 
 ```go
 // Remove service-level default

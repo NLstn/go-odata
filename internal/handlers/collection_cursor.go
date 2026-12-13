@@ -41,12 +41,12 @@ func collectionCursorSelect(meta *metadata.EntityMetadata, selected []string, or
 	return result
 }
 
-func (h *EntityHandler) applyCollectionCursor(db *gorm.DB, opts *query.QueryOptions) (*gorm.DB, error) {
+func applyCollectionCursor(db *gorm.DB, meta *metadata.EntityMetadata, opts *query.QueryOptions) (*gorm.DB, error) {
 	token, err := skiptoken.Decode(*opts.SkipToken)
 	if err != nil {
 		return nil, err
 	}
-	order := collectionCursorOrder(h.metadata, opts.OrderBy)
+	order := collectionCursorOrder(meta, opts.OrderBy)
 	if len(order) == 0 {
 		return nil, fmt.Errorf("skiptoken requires a deterministic order")
 	}
@@ -55,7 +55,7 @@ func (h *EntityHandler) applyCollectionCursor(db *gorm.DB, opts *query.QueryOpti
 	prefix := make([]clause.Expression, 0, len(order))
 	branches := make([]clause.Expression, 0, len(order))
 	for _, item := range order {
-		property := h.metadata.FindProperty(item.Property)
+		property := meta.FindProperty(item.Property)
 		if property == nil || property.ColumnName == "" {
 			return nil, fmt.Errorf("unsupported skiptoken sort property %q", item.Property)
 		}

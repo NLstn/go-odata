@@ -10,9 +10,11 @@ import (
 	"github.com/nlstn/go-odata/internal/auth"
 	"github.com/nlstn/go-odata/internal/fastscan"
 	"github.com/nlstn/go-odata/internal/metadata"
+	"github.com/nlstn/go-odata/internal/preference"
 	"github.com/nlstn/go-odata/internal/query"
 	"github.com/nlstn/go-odata/internal/response"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // HandleNavigationProperty handles GET, HEAD, and OPTIONS requests for navigation properties (e.g., Products(1)/Descriptions)
@@ -133,9 +135,8 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 		return
 	}
 
-	// For collection navigation properties, check if query options are present
-	// If so, we need to query the collection separately to apply filters, etc.
-	if navProp.NavigationIsArray && hasQueryOptions(r) {
+	// Query collections separately so the server page limit also applies to bare URLs.
+	if navProp.NavigationIsArray && (hasQueryOptions(r) || h.maxPageSize > 0) {
 		h.handleNavigationCollectionWithQueryOptions(w, r, entityKey, navProp, isRef)
 		return
 	}
@@ -197,7 +198,12 @@ func (h *EntityHandler) handleNavigationCollectionWithQueryOptions(w http.Respon
 		return
 	}
 
-	relatedDB := h.buildNavigationRelatedQuery(parent, navProp, targetMetadata)
+	relatedDB, err := h.buildNavigationRelatedQuery(r, parent, navProp, targetMetadata)
+	if err != nil {
+		h.logger.Error("Cannot build navigation query", "error", err)
+		WriteError(w, r, http.StatusInternalServerError, ErrMsgInternalError, "")
+		return
+	}
 	navigationPath := fmt.Sprintf("%s(%s)/%s", h.metadata.EntitySetName, entityKey, navProp.JsonName)
 	var source collectionPolicyScope
 
@@ -207,7 +213,7 @@ func (h *EntityHandler) handleNavigationCollectionWithQueryOptions(w http.Respon
 		BeforeRead:        h.createNavBeforeRead(r, targetMetadata, &source),
 		CountFunc:         h.createNavCountFunc(relatedDB, targetMetadata),
 		FetchFunc:         h.createNavFetchFunc(relatedDB, targetMetadata),
-		NextLinkFunc:      h.createNavNextLinkFunc(r, targetMetadata),
+		NextLinkFunc:      h.collectionNextLinkFunc(r, targetMetadata),
 		AfterRead:         h.createNavAfterRead(r, targetMetadata),
 		WriteResponse:     h.createNavWriteResponse(w, r, navigationPath, targetMetadata, isRef),
 	})
@@ -222,7 +228,7 @@ func (h *EntityHandler) verifyAndFetchParentEntity(w http.ResponseWriter, r *htt
 	}
 
 	parent := reflect.New(h.metadata.EntityType).Interface()
-	db, err := h.buildKeyQuery(h.db, entityKey)
+	db, err := h.buildKeyQuery(h.db.WithContext(r.Context()), entityKey)
 	if err != nil {
 		WriteError(w, r, http.StatusBadRequest, ErrMsgInvalidKey, err.Error())
 		return nil, err
@@ -243,9 +249,27 @@ func (h *EntityHandler) verifyAndFetchParentEntity(w http.ResponseWriter, r *htt
 // buildNavigationRelatedQuery builds a GORM query for the related collection with foreign key constraints.
 // It honours explicit GORM foreignKey/references tags on the navigation property before falling back
 // to the convention-based <EntityName><KeyName> approach.
-func (h *EntityHandler) buildNavigationRelatedQuery(parent interface{}, navProp *metadata.PropertyMetadata, targetMetadata *metadata.EntityMetadata) *gorm.DB {
-	relatedDB := h.db.Model(reflect.New(targetMetadata.EntityType).Interface())
+func (h *EntityHandler) buildNavigationRelatedQuery(r *http.Request, parent interface{}, navProp *metadata.PropertyMetadata, targetMetadata *metadata.EntityMetadata) (*gorm.DB, error) {
+	db := h.db.WithContext(r.Context())
+	relatedDB := db.Model(reflect.New(targetMetadata.EntityType).Interface())
 	parentValue := reflect.ValueOf(parent).Elem()
+
+	// Use GORM's relationship mapping for both sides of the join. Keep
+	// paging, policy filters and counts on the related rows only.
+	if navProp.IsManyToMany {
+		association := db.Model(parent).Association(navProp.FieldName)
+		if association.Error != nil {
+			return nil, association.Error
+		}
+		rel := association.Relationship
+		if rel.JoinTable == nil {
+			return nil, fmt.Errorf("missing join table for %s", navProp.FieldName)
+		}
+		links := db.Model(reflect.New(rel.JoinTable.ModelType).Interface()).
+			Table(rel.JoinTable.Table).Select("1").
+			Clauses(clause.Where{Exprs: rel.ToQueryConditions(r.Context(), parentValue)})
+		return relatedDB.Where("EXISTS (?)", links), nil
+	}
 
 	// Prefer explicit referential constraints from GORM foreignKey/references tags.
 	if len(navProp.ReferentialConstraints) > 0 {
@@ -263,7 +287,7 @@ func (h *EntityHandler) buildNavigationRelatedQuery(parent interface{}, navProp 
 			}
 			relatedDB = relatedDB.Where(fmt.Sprintf("%s = ?", dependentColumn), principalField.Interface())
 		}
-		return relatedDB
+		return relatedDB, nil
 	}
 
 	// Fall back to the pre-computed ForeignKeyColumnName (set from the GORM foreignKey tag).
@@ -278,7 +302,7 @@ func (h *EntityHandler) buildNavigationRelatedQuery(parent interface{}, navProp 
 				relatedDB = relatedDB.Where(fmt.Sprintf("%s = ?", strings.TrimSpace(fkColumns[i])), keyFieldValue.Interface())
 			}
 		}
-		return relatedDB
+		return relatedDB, nil
 	}
 
 	// Last resort: derive FK column from entity name + key property name (convention).
@@ -291,7 +315,7 @@ func (h *EntityHandler) buildNavigationRelatedQuery(parent interface{}, navProp 
 		}
 	}
 
-	return relatedDB
+	return relatedDB, nil
 }
 
 // createNavParseQueryOptions creates the ParseQueryOptions callback for navigation collections
@@ -300,6 +324,9 @@ func (h *EntityHandler) createNavParseQueryOptions(r *http.Request, targetMetada
 		queryOptions, err := h.parseQueryOptionsByNegotiatedVersion(r, targetMetadata, nil)
 		if err != nil {
 			return nil, err
+		}
+		if pref := preference.ParsePrefer(r); pref.MaxPageSize != nil {
+			h.applyMaxPageSize(queryOptions, *pref.MaxPageSize)
 		}
 		*source, err = h.prepareCollectionPolicy(r, buildEntityResourceDescriptor(targetMetadata, "", nil), queryOptions, targetMetadata, false)
 		if err != nil {
@@ -439,6 +466,16 @@ func (h *EntityHandler) createNavFetchFunc(relatedDB *gorm.DB, targetMetadata *m
 			return results, nil
 		}
 
+		if !query.ShouldUseMapResults(queryOptions) {
+			modifiedOptions.OrderBy = collectionCursorOrder(targetMetadata, queryOptions.OrderBy)
+			if queryOptions.SkipToken != nil {
+				var err error
+				db, err = applyCollectionCursor(db, targetMetadata, queryOptions)
+				if err != nil {
+					return nil, &collectionRequestError{StatusCode: http.StatusBadRequest, ErrorCode: ErrMsgInvalidQueryOptions, Message: err.Error()}
+				}
+			}
+		}
 		db = query.ApplyQueryOptions(db, &modifiedOptions, targetMetadata, h.logger)
 
 		if query.ShouldUseMapResults(queryOptions) {
@@ -465,34 +502,6 @@ func (h *EntityHandler) createNavFetchFunc(relatedDB *gorm.DB, targetMetadata *m
 		}
 
 		return results, nil
-	}
-}
-
-// createNavNextLinkFunc creates the NextLinkFunc callback for navigation collections
-func (h *EntityHandler) createNavNextLinkFunc(r *http.Request, targetMetadata *metadata.EntityMetadata) func(*query.QueryOptions, interface{}) (*string, interface{}, error) {
-	return func(queryOptions *query.QueryOptions, results interface{}) (*string, interface{}, error) {
-		if queryOptions.Top == nil {
-			return nil, results, nil
-		}
-
-		value := reflect.ValueOf(results)
-		if value.Kind() == reflect.Slice && value.Len() > *queryOptions.Top {
-			trimmed := h.trimResults(results, *queryOptions.Top)
-
-			if nextURL := buildNextLinkWithSkipToken(targetMetadata, queryOptions, results, r); nextURL != nil {
-				return nextURL, trimmed, nil
-			}
-
-			currentSkip := 0
-			if queryOptions.Skip != nil {
-				currentSkip = *queryOptions.Skip
-			}
-			nextSkip := currentSkip + *queryOptions.Top
-			fallbackURL := response.BuildNextLink(r, nextSkip)
-			return &fallbackURL, trimmed, nil
-		}
-
-		return nil, results, nil
 	}
 }
 

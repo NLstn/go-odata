@@ -37,6 +37,7 @@ type EntityHandler struct {
 	keyGeneratorResolver func(string) (func(context.Context) (interface{}, error), bool)
 	overwrite            *entityOverwriteHandlers
 	defaultMaxTop        *int
+	maxPageSize          int
 	// propertyMap provides O(1) property lookup by field name instead of O(n) iteration
 	propertyMap map[string]*metadata.PropertyMetadata
 	// cachedAdapter is created once (after all setup calls) and reused on every request
@@ -190,6 +191,11 @@ func (h *EntityHandler) qualifiedTypeName(typeName string) string {
 // SetDeltaTracker configures the change tracker used for odata.track-changes support.
 func (h *EntityHandler) SetDeltaTracker(tracker *trackchanges.Tracker) {
 	h.tracker = tracker
+}
+
+// SetMaxPageSize configures the service-wide ceiling on collection pages.
+func (h *EntityHandler) SetMaxPageSize(limit int) {
+	h.maxPageSize = limit
 }
 
 // SetDefaultMaxTop sets the default maximum number of results for this entity handler.

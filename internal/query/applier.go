@@ -5,6 +5,7 @@ import (
 
 	"github.com/nlstn/go-odata/internal/metadata"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // applyOffsetWithLimit applies OFFSET to the query and adds a LIMIT for MySQL/MariaDB compatibility
@@ -106,12 +107,27 @@ func ApplyQueryOptionsWithFTS(db *gorm.DB, options *QueryOptions, entityMetadata
 			db = applyOrderBy(db, options.OrderBy, entityMetadata)
 		}
 
-		if options.Skip != nil {
-			db = applyOffsetWithLimit(db, *options.Skip, options.Top)
+		// A terminal transformation (e.g. topcount or grouped top) may
+		// already restrict the result. A page must never widen its limit.
+		top := options.Top
+		if limit, ok := db.Statement.Clauses["LIMIT"].Expression.(clause.Limit); ok && limit.Limit != nil && *limit.Limit >= 0 {
+			remaining := *limit.Limit
+			if options.Skip != nil {
+				if *options.Skip >= remaining {
+					// GORM merges Limit(0) with an existing nonzero limit.
+					return db.Where("1 = 0")
+				}
+				remaining -= *options.Skip
+			}
+			if top == nil || remaining < *top {
+				top = &remaining
+			}
 		}
-
-		if options.Top != nil {
-			db = db.Limit(*options.Top)
+		if options.Skip != nil {
+			db = applyOffsetWithLimit(db, *options.Skip, top)
+		}
+		if top != nil {
+			db = db.Limit(*top)
 		}
 
 		return db

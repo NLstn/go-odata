@@ -50,6 +50,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -332,6 +333,14 @@ type ServiceConfig struct {
 	// Default: 10. If set to 0 or left unset, DefaultMaxExpandDepth is used. This limit is always enforced.
 	MaxExpandDepth int
 
+	// MaxPageSize caps each entity collection page, including explicit $top and
+	// client page-size preferences. Nonpositive values use DefaultMaxPageSize.
+	MaxPageSize int
+
+	// RequestTimeout bounds the context for each request and async worker.
+	// Nonpositive values use DefaultRequestTimeout.
+	RequestTimeout time.Duration
+
 	// MaxBatchSize limits the maximum number of sub-requests in a batch request to prevent DoS attacks.
 	// Default: 100. If set to 0 or left unset, DefaultMaxBatchSize is used. This limit is always enforced.
 	MaxBatchSize int
@@ -355,6 +364,15 @@ const (
 	// DefaultMaxExpandDepth is the default maximum depth for nested $expand operations.
 	// This prevents exponential query complexity and stack overflow issues.
 	DefaultMaxExpandDepth = 10
+
+	// DefaultMaxPageSize limits the number of entities on one collection page.
+	DefaultMaxPageSize = 1000
+
+	// DefaultRequestTimeout is the deadline for request-scoped work.
+	DefaultRequestTimeout = 30 * time.Second
+
+	// DefaultMaxQueueSize limits simultaneous background requests per service.
+	DefaultMaxQueueSize = 16
 
 	// DefaultMaxBatchSize is the default maximum number of sub-requests allowed in a batch request.
 	// This prevents DoS attacks via large batch payloads while supporting most legitimate use cases.
@@ -429,6 +447,7 @@ type Service struct {
 	maxExpandDepth int
 	// maxBatchSize limits the number of sub-requests in a batch request
 	maxBatchSize int
+	maxPageSize  int
 	// schemaVersion is the advertised schema version. When set, it is included as
 	// Core.SchemaVersion in the metadata document and used for $schemaversion binding validation.
 	schemaVersion string
@@ -446,6 +465,24 @@ func NewService(db *gorm.DB) (*Service, error) {
 func NewServiceWithConfig(db *gorm.DB, cfg ServiceConfig) (*Service, error) {
 	if db == nil {
 		return nil, fmt.Errorf("odata: database handle is required")
+	}
+
+	if cfg.MaxPageSize == math.MaxInt {
+		return nil, fmt.Errorf("odata: MaxPageSize must leave room for one lookahead row")
+	}
+	if cfg.MaxPageSize <= 0 {
+		cfg.MaxPageSize = DefaultMaxPageSize
+	}
+	if cfg.RequestTimeout <= 0 {
+		cfg.RequestTimeout = DefaultRequestTimeout
+	}
+	// Some GORM operations run without a request context. Set a fallback on
+	// a private session and preserve any shorter timeout set by the caller.
+	if db.DefaultContextTimeout <= 0 || db.DefaultContextTimeout > cfg.RequestTimeout {
+		db = db.Session(&gorm.Session{})
+		db.DefaultContextTimeout = cfg.RequestTimeout
+	} else {
+		cfg.RequestTimeout = db.DefaultContextTimeout
 	}
 
 	entities := make(map[string]*metadata.EntityMetadata)
@@ -507,6 +544,7 @@ func NewServiceWithConfig(db *gorm.DB, cfg ServiceConfig) (*Service, error) {
 		maxInClauseSize:            maxInClauseSize,
 		maxExpandDepth:             maxExpandDepth,
 		maxBatchSize:               maxBatchSize,
+		maxPageSize:                cfg.MaxPageSize,
 	}
 	s.metadataHandler.SetNamespace(DefaultNamespace)
 	s.metadataHandler.SetPolicy(s.policy)
@@ -544,6 +582,7 @@ func NewServiceWithConfig(db *gorm.DB, cfg ServiceConfig) (*Service, error) {
 		return names
 	})
 	s.runtime = servruntime.New(s.router, logger)
+	s.runtime.SetRequestTimeout(cfg.RequestTimeout)
 
 	if err := s.RegisterKeyGenerator("uuid", func(context.Context) (interface{}, error) {
 		uuid, err := generateUUIDBytes()
@@ -779,7 +818,7 @@ type AsyncConfig struct {
 	MonitorPathPrefix string
 	// DefaultRetryInterval configures the Retry-After header returned for pending jobs.
 	DefaultRetryInterval time.Duration
-	// MaxQueueSize limits concurrently executing async jobs. Zero disables the limit.
+	// MaxQueueSize limits concurrently executing async jobs. Nonpositive values use DefaultMaxQueueSize.
 	MaxQueueSize int
 	// JobRetention controls how long completed jobs are retained for polling clients.
 	// A zero duration applies async.DefaultJobRetention unless DisableRetention is true.
@@ -791,6 +830,9 @@ type AsyncConfig struct {
 // EnableAsyncProcessing configures asynchronous request handling for the service.
 func (s *Service) EnableAsyncProcessing(cfg AsyncConfig) error {
 	normalized := cfg
+	if normalized.MaxQueueSize <= 0 {
+		normalized.MaxQueueSize = DefaultMaxQueueSize
+	}
 	if normalized.MonitorPathPrefix == "" {
 		normalized.MonitorPathPrefix = "/$async/jobs/"
 	}
@@ -829,11 +871,7 @@ func (s *Service) EnableAsyncProcessing(cfg AsyncConfig) error {
 		s.router.SetAsyncMonitor(s.asyncMonitorPrefix, s.asyncManager)
 	}
 
-	if normalized.MaxQueueSize > 0 {
-		s.asyncQueue = make(chan struct{}, normalized.MaxQueueSize)
-	} else {
-		s.asyncQueue = nil
-	}
+	s.asyncQueue = make(chan struct{}, normalized.MaxQueueSize)
 
 	if s.runtime != nil {
 		s.runtime.ConfigureAsync(s.asyncManager, s.asyncQueue, s.asyncMonitorPrefix, s.asyncConfig.DefaultRetryInterval)
@@ -1031,6 +1069,7 @@ func (s *Service) RegisterEntity(entity interface{}, cacheConfigs ...EntityCache
 	// Set security limits
 	handler.SetMaxInClauseSize(s.maxInClauseSize)
 	handler.SetMaxExpandDepth(s.maxExpandDepth)
+	handler.SetMaxPageSize(s.maxPageSize)
 	// Propagate schema version if already configured
 	if s.schemaVersion != "" {
 		handler.SetSchemaVersion(s.schemaVersion)
@@ -1163,6 +1202,7 @@ func (s *Service) RegisterSingleton(entity interface{}, singletonName string) er
 	// Set security limits
 	handler.SetMaxInClauseSize(s.maxInClauseSize)
 	handler.SetMaxExpandDepth(s.maxExpandDepth)
+	handler.SetMaxPageSize(s.maxPageSize)
 	// Propagate schema version if already configured
 	if s.schemaVersion != "" {
 		handler.SetSchemaVersion(s.schemaVersion)
@@ -1261,6 +1301,7 @@ func (s *Service) RegisterVirtualEntity(entity interface{}) error {
 	// Set security limits
 	handler.SetMaxInClauseSize(s.maxInClauseSize)
 	handler.SetMaxExpandDepth(s.maxExpandDepth)
+	handler.SetMaxPageSize(s.maxPageSize)
 	// Propagate schema version if already configured
 	if s.schemaVersion != "" {
 		handler.SetSchemaVersion(s.schemaVersion)
@@ -1316,6 +1357,7 @@ func (s *Service) RegisterDynamicEntity(definition EntityDefinition, overwrite *
 	handler.SetGeospatialEnabled(atomic.LoadInt32(&s.geospatialEnabled) == 1)
 	handler.SetMaxInClauseSize(s.maxInClauseSize)
 	handler.SetMaxExpandDepth(s.maxExpandDepth)
+	handler.SetMaxPageSize(s.maxPageSize)
 	if s.schemaVersion != "" {
 		handler.SetSchemaVersion(s.schemaVersion)
 	}

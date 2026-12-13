@@ -56,7 +56,7 @@ func (h *EntityHandler) handleGetCollection(w http.ResponseWriter, r *http.Reque
 		BeforeRead:        h.beforeReadCollection(r, &source),
 		CountFunc:         h.collectionCountFunc(ctx),
 		FetchFunc:         h.fetchResultsWithTypeCast(r),
-		NextLinkFunc:      h.collectionNextLinkFunc(r),
+		NextLinkFunc:      h.collectionNextLinkFunc(r, h.metadata),
 		AfterRead:         h.afterReadCollection(r),
 		WriteResponse:     h.collectionResponseWriter(w, r, pref),
 	})
@@ -111,6 +111,8 @@ func (h *EntityHandler) handleGetCollectionOverwrite(w http.ResponseWriter, r *h
 		return
 	}
 
+	h.capPageSize(queryOptions)
+
 	// Create overwrite context
 	ctx := &OverwriteContext{
 		QueryOptions: queryOptions,
@@ -128,8 +130,14 @@ func (h *EntityHandler) handleGetCollectionOverwrite(w http.ResponseWriter, r *h
 		result = &CollectionResult{Items: []interface{}{}}
 	}
 
-	// Build the response
-	if err := h.collectionResponseWriter(w, r, pref)(queryOptions, result.Items, result.Count, nil); err != nil {
+	// Custom data sources can supply a lookahead row for offset paging.
+	var nextLink *string
+	h.capPageSize(queryOptions)
+	if items := reflect.ValueOf(result.Items); items.Kind() == reflect.Slice && queryOptions.Top != nil && items.Len() > *queryOptions.Top {
+		nextLink, _ = calculateNextLink(nil, queryOptions, result.Items, r)
+		result.Items = h.trimResults(result.Items, *queryOptions.Top)
+	}
+	if err := h.collectionResponseWriter(w, r, pref)(queryOptions, result.Items, result.Count, nextLink); err != nil {
 		h.logger.Error("Error writing collection response", "error", err)
 	}
 }
@@ -239,9 +247,9 @@ func (h *EntityHandler) collectionCountFunc(ctx context.Context) func(*query.Que
 	}
 }
 
-func (h *EntityHandler) collectionNextLinkFunc(r *http.Request) func(*query.QueryOptions, interface{}) (*string, interface{}, error) {
+func (h *EntityHandler) collectionNextLinkFunc(r *http.Request, meta *metadata.EntityMetadata) func(*query.QueryOptions, interface{}) (*string, interface{}, error) {
 	return func(queryOptions *query.QueryOptions, results interface{}) (*string, interface{}, error) {
-		nextLink, needsTrim := h.calculateNextLink(queryOptions, results, r)
+		nextLink, needsTrim := calculateNextLink(meta, queryOptions, results, r)
 		if needsTrim && queryOptions.Top != nil {
 			results = h.trimResults(results, *queryOptions.Top)
 		}
@@ -294,7 +302,7 @@ func (h *EntityHandler) fetchResults(ctx context.Context, queryOptions *query.Qu
 		db = h.applySkipTokenFilter(db, queryOptions)
 	} else if queryOptions.SkipToken != nil {
 		var err error
-		db, err = h.applyCollectionCursor(db, queryOptions)
+		db, err = applyCollectionCursor(db, h.metadata, queryOptions)
 		if err != nil {
 			return nil, &collectionRequestError{StatusCode: http.StatusBadRequest, ErrorCode: ErrMsgInvalidQueryOptions, Message: err.Error()}
 		}
@@ -469,14 +477,9 @@ func (h *EntityHandler) fetchResults(ctx context.Context, queryOptions *query.Qu
 
 	sliceType := reflect.SliceOf(h.metadata.EntityType)
 	resultsPtr := reflect.New(sliceType)
-	// GORM's Scan only reuses an externally-provided destination slice when its capacity is
-	// non-zero (see gorm.io/gorm/scan.go); otherwise it allocates its own with a hardcoded
-	// cap of 20 and grows it by doubling as rows are read. Since the LIMIT (queryOptions.Top,
-	// already bumped by one above to detect a next page) bounds the row count we're about to
-	// fetch, pre-sizing the slice to that capacity lets GORM append directly into it instead
-	// of reallocating and copying the backing array on every doubling step.
+	// Avoid reserving an entire server page for a small result set.
 	if modifiedOptions.Top != nil && *modifiedOptions.Top > 0 {
-		resultsPtr.Elem().Set(reflect.MakeSlice(sliceType, 0, *modifiedOptions.Top))
+		resultsPtr.Elem().Set(reflect.MakeSlice(sliceType, 0, min(*modifiedOptions.Top, 64)))
 	}
 	results := resultsPtr.Interface()
 
@@ -1595,7 +1598,7 @@ func toFloat64(v interface{}) (float64, bool) {
 	}
 }
 
-func (h *EntityHandler) calculateNextLink(queryOptions *query.QueryOptions, sliceValue interface{}, r *http.Request) (*string, bool) {
+func calculateNextLink(meta *metadata.EntityMetadata, queryOptions *query.QueryOptions, sliceValue interface{}, r *http.Request) (*string, bool) {
 	if queryOptions.Top == nil {
 		return nil, false
 	}
@@ -1624,10 +1627,10 @@ func (h *EntityHandler) calculateNextLink(queryOptions *query.QueryOptions, slic
 				continuation.URL.RawQuery = values.Encode()
 			}
 		}
-		// Group order is defined by the grouping tuple, not by the entity key,
-		// even when the group happens to project every key column.
-		if len(plainCollectionGroupBy(queryOptions.Apply)) == 0 {
-			if nextURL := buildNextLinkWithSkipToken(h.metadata, queryOptions, sliceValue, continuation); nextURL != nil {
+		// Offset paging keeps the cursor outside transformations such as
+		// topcount, which must run on the original input on every page.
+		if meta != nil && len(queryOptions.Apply) == 0 {
+			if nextURL := buildNextLinkWithSkipToken(meta, queryOptions, sliceValue, continuation); nextURL != nil {
 				return nextURL, true
 			}
 		}
@@ -1643,6 +1646,14 @@ func (h *EntityHandler) calculateNextLink(queryOptions *query.QueryOptions, slic
 	}
 
 	return nil, false
+}
+
+// An after-read hook may replace an already paged collection.
+func (h *EntityHandler) capOverrideResults(results interface{}) interface{} {
+	if h.maxPageSize > 0 {
+		return h.trimResults(results, h.maxPageSize)
+	}
+	return results
 }
 
 func (h *EntityHandler) trimResults(sliceValue interface{}, maxLen int) interface{} {
@@ -1727,6 +1738,14 @@ func (h *EntityHandler) buildTypeCastScope(typeCast string) func(*gorm.DB) *gorm
 
 	return func(db *gorm.DB) *gorm.DB {
 		return db.Where(clause.IN{Column: clause.Column{Name: columnName}, Values: values})
+	}
+}
+
+// capPageSize runs after application hooks and client preferences. Never
+// mutate a Top pointer shared with the service or entity defaults.
+func (h *EntityHandler) capPageSize(options *query.QueryOptions) {
+	if h.maxPageSize > 0 && options != nil {
+		h.applyMaxPageSize(options, h.maxPageSize)
 	}
 }
 

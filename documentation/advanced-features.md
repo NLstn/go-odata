@@ -882,6 +882,7 @@ for service shutdown.
 if err := service.EnableAsyncProcessing(odata.AsyncConfig{
         MonitorPathPrefix:    "/$async/jobs/",
         DefaultRetryInterval: 5 * time.Second,
+        MaxQueueSize:         8,
         JobRetention:         30 * time.Minute, // Overrides the default 24h retention window
 }); err != nil {
         log.Fatalf("enable async processing: %v", err)
@@ -889,6 +890,11 @@ if err := service.EnableAsyncProcessing(odata.AsyncConfig{
 
 defer service.Close()
 ```
+
+`MaxQueueSize` limits concurrent background jobs per service. Zero or negative
+values select 16. When all slots are occupied, the request runs synchronously.
+Use admission control at the HTTP layer to bound total concurrency. Detached
+jobs receive a fresh `RequestTimeout` context when they start.
 
 When `JobRetention` is left at zero the manager applies the 24-hour
 `async.DefaultJobRetention` window automatically and prunes expired records in

@@ -64,6 +64,7 @@ func (h *EntityHandler) executeCollectionQuery(w http.ResponseWriter, r *http.Re
 		}
 	}
 
+	h.capPageSize(queryOptions)
 	var totalCount *int64
 	if ctx.CountFunc != nil {
 		totalCount, err = ctx.CountFunc(queryOptions, scopes)
@@ -89,7 +90,7 @@ func (h *EntityHandler) executeCollectionQuery(w http.ResponseWriter, r *http.Re
 		if override, hasOverride, hookErr := ctx.AfterRead(queryOptions, results); !h.handleCollectionError(w, r, hookErr, http.StatusForbidden, "Authorization failed") {
 			return
 		} else if hasOverride {
-			results = override
+			results = h.capOverrideResults(override)
 		}
 	}
 

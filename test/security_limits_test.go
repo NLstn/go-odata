@@ -1,12 +1,15 @@
 package odata_test
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nlstn/go-odata"
 	"gorm.io/driver/sqlite"
@@ -300,4 +303,131 @@ func TestConfigurableLimits(t *testing.T) {
 			t.Errorf("Expected status 400 when negative config uses default, got %d", w.Code)
 		}
 	})
+}
+
+func TestServicePageCeiling(t *testing.T) {
+	db := openAuthorizationDB(t, sqlite.Open(":memory:"))
+	if err := db.AutoMigrate(&AuditParent{}, &AuditChild{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&AuditParent{ID: 1, Children: []AuditChild{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc, err := odata.NewServiceWithConfig(db, odata.ServiceConfig{MaxPageSize: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	for _, entity := range []any{&AuditParent{}, &AuditChild{}} {
+		if err := svc.RegisterEntity(entity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.SetEntityDefaultMaxTop("AuditChildren", 20); err != nil {
+		t.Fatal(err)
+	}
+	type page struct {
+		Value []json.RawMessage `json:"value"`
+		Next  string            `json:"@odata.nextLink"`
+		Count int               `json:"@odata.count"`
+	}
+	read := func(path, prefer string) page {
+		t.Helper()
+		w := authorizationRequest(svc, http.MethodGet, path, "", map[string]string{"Prefer": prefer})
+		var got page
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+		return got
+	}
+	for _, path := range []string{"/AuditChildren", "/AuditChildren/$ref", "/AuditParents(1)/Children", "/AuditParents(1)/Children/$ref"} {
+		t.Run(path, func(t *testing.T) {
+			first := read(path, "")
+			if len(first.Value) != 2 || first.Next == "" {
+				t.Fatalf("expected a bounded first page: %+v", first)
+			}
+			first = read(path+"?$top=3&$count=true&$orderby=Id", "odata.maxpagesize=50")
+			if len(first.Value) != 2 || first.Count != 4 || first.Next == "" {
+				t.Fatalf("unexpected page: %+v", first)
+			}
+			last := read(first.Next, "")
+			if len(last.Value) != 1 || last.Next != "" || string(last.Value[0]) == string(first.Value[0]) {
+				t.Fatalf("unexpected continuation: %+v", last)
+			}
+		})
+	}
+	first := read("/AuditChildren?$apply=topcount(3,Id)", "")
+	if len(first.Value) != 2 || first.Next == "" {
+		t.Fatalf("unexpected topcount page: %+v", first)
+	}
+	if last := read(first.Next, ""); len(last.Value) != 1 || last.Next != "" {
+		t.Fatalf("topcount widened by paging: %+v", last)
+	}
+	if got := read("/AuditChildren?$top=0", ""); len(got.Value) != 0 || got.Next != "" {
+		t.Fatalf("unexpected zero page: %+v", got)
+	}
+	if got := read("/AuditChildren", "odata.maxpagesize=1"); len(got.Value) != 1 {
+		t.Fatalf("smaller preference ignored: %+v", got)
+	}
+	if err := svc.SetGetCollectionOverwrite("AuditChildren", func(ctx *odata.OverwriteContext) (*odata.CollectionResult, error) {
+		if ctx.QueryOptions.Top == nil || *ctx.QueryOptions.Top != 2 {
+			t.Error("missing page ceiling on overwrite")
+		}
+		return &odata.CollectionResult{Items: []AuditChild{{ID: 1}, {ID: 2}, {ID: 3}}}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read("/AuditChildren?$top=20", ""); len(got.Value) != 2 || got.Next == "" {
+		t.Fatalf("unexpected overwrite page: %+v", got)
+	}
+}
+
+func TestRequestDeadlines(t *testing.T) {
+	db := openAuthorizationDB(t, sqlite.Open(":memory:"))
+	const timeout = 5 * time.Second
+	svc, err := odata.NewServiceWithConfig(db, odata.ServiceConfig{RequestTimeout: timeout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	if db.DefaultContextTimeout != 0 {
+		t.Fatal("modified caller's database configuration")
+	}
+	if err := svc.RegisterEntity(&AuditChild{}); err != nil {
+		t.Fatal(err)
+	}
+	deadlines := make(chan time.Time, 1)
+	if err := svc.SetGetCollectionOverwrite("AuditChildren", func(ctx *odata.OverwriteContext) (*odata.CollectionResult, error) {
+		deadline, _ := ctx.Request.Context().Deadline()
+		deadlines <- deadline
+		return &odata.CollectionResult{Items: []AuditChild{}}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	enableAsyncProcessing(t, svc, time.Second)
+	for _, async := range []bool{false, true} {
+		parent, cancel := context.WithTimeout(context.Background(), time.Second)
+		req := httptest.NewRequestWithContext(parent, http.MethodGet, "/AuditChildren", nil)
+		if async {
+			req.Header.Set("Prefer", "respond-async")
+		}
+		w := httptest.NewRecorder()
+		start := time.Now()
+		svc.ServeHTTP(w, req)
+		cancel()
+		svc.WaitForAsyncJobs()
+		select {
+		case got := <-deadlines:
+			want, _ := parent.Deadline()
+			if async {
+				if w.Code != http.StatusAccepted || got.Before(start.Add(timeout)) || got.After(time.Now().Add(timeout)) {
+					t.Fatalf("async status %d, deadline %v", w.Code, got)
+				}
+			} else if w.Code != http.StatusOK || !got.Equal(want) {
+				t.Fatalf("sync status %d, deadline %v, want %v", w.Code, got, want)
+			}
+		default:
+			t.Fatalf("handler was not called: %d %s", w.Code, w.Body)
+		}
+	}
 }
