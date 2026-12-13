@@ -112,6 +112,9 @@ func TestPreRequestHook_SingleRequest_AuthenticationFailure(t *testing.T) {
 
 	service.ServeHTTP(w, req)
 
+	if strings.Contains(w.Body.String(), "invalid token") || !strings.Contains(w.Body.String(), "Forbidden") {
+		t.Fatalf("Expected generic denial, got %s", w.Body)
+	}
 	if w.Code != http.StatusForbidden {
 		t.Errorf("Expected status 403, got %d. Body: %s", w.Code, w.Body.String())
 	}
@@ -316,6 +319,10 @@ Authorization: Bearer invalid-changeset-token
 	// Batch request itself should succeed
 	if w.Code != http.StatusOK {
 		t.Errorf("Expected status 200, got %d. Body: %s", w.Code, w.Body.String())
+	}
+
+	if strings.Contains(w.Body.String(), "changeset authentication failed") || !strings.Contains(w.Body.String(), "Forbidden") {
+		t.Fatalf("Expected generic changeset denial, got %s", w.Body)
 	}
 
 	// But the changeset sub-request should fail with 403

@@ -414,13 +414,13 @@ const userContextKey contextKey = "user"
 service.SetPreRequestHook(func(r *http.Request) (context.Context, error) {
     token := r.Header.Get("Authorization")
     if token == "" {
-        return nil, nil // Allow anonymous access
+        return nil, errors.New("authentication required")
     }
     
     // Validate token and load user
     user, err := validateAndParseToken(token)
     if err != nil {
-        return nil, fmt.Errorf("authentication failed: %w", err)
+        return nil, errors.New("authentication failed")
     }
     
     // Add user to context for downstream handlers
@@ -466,13 +466,20 @@ Values set in the PreRequestHook context are available in entity lifecycle hooks
 
 ```go
 service.SetPreRequestHook(func(r *http.Request) (context.Context, error) {
-    userID := r.Header.Get("X-User-ID")
+    claims, err := validateJWT(r.Header.Get("Authorization"))
+    if err != nil || claims.UserID == "" {
+        return nil, errors.New("authentication failed")
+    }
+    userID := claims.UserID
     return context.WithValue(r.Context(), userContextKey, userID), nil
 })
 
 func (p *Product) ODataBeforeCreate(ctx context.Context, r *http.Request) error {
     // Access the user ID set by PreRequestHook
-    userID := ctx.Value(userContextKey).(string)
+    userID, ok := ctx.Value(userContextKey).(string)
+    if !ok || userID == "" {
+        return errors.New("authentication required")
+    }
     p.CreatedBy = userID
     return nil
 }
@@ -747,36 +754,10 @@ For row-level filtering such as multi-tenancy, register an authorization policy 
 filter it returns is combined with the client's `$filter` and applied consistently across collection reads, `$count`,
 pagination, and navigation reads (see [Authorization](authorization.md#row-level-security-with-query-filters) for details):
 
-```go
-type TenantPolicy struct{}
-
-func (TenantPolicy) Authorize(ctx odata.AuthContext, resource odata.ResourceDescriptor, operation odata.Operation) odata.Decision {
-    if tenant, ok := ctx.Claims["tenant"].(string); !ok || tenant == "" {
-        return odata.Deny("missing tenant")
-    }
-    return odata.Allow()
-}
-
-func (TenantPolicy) QueryFilter(ctx odata.AuthContext, resource odata.ResourceDescriptor, operation odata.Operation) (*odata.FilterExpression, error) {
-    tenant, _ := ctx.Claims["tenant"].(string)
-    return &odata.FilterExpression{
-        Property: "TenantID",
-        Operator: "eq",
-        Value:    tenant,
-    }, nil
-}
-```
-
-Use a before-read hook when you only need to validate the request (for example, require a tenant header) rather than filter rows:
-
-```go
-func (Product) ODataBeforeReadCollectionGeneric(ctx context.Context, r *http.Request, opts *odata.QueryOptions) error {
-    if r.Header.Get("X-Tenant-ID") == "" {
-        return fmt.Errorf("missing tenant header")
-    }
-    return nil
-}
-```
+Use the [read-only tenant policy](authorization.md#row-level-security-with-query-filters)
+with verified principal and tenant claims. A tenant header alone does not
+establish membership. Deny missing claims before running a query and check
+ownership separately for keyed reads and writes.
 
 ### Redacting Sensitive Data
 

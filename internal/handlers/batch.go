@@ -903,7 +903,8 @@ func (h *BatchHandler) executeRequestInTransaction(req *batchRequest, tx *gorm.D
 	if h.preRequestHook != nil {
 		hookCtx, err := h.preRequestHook(httpReq)
 		if err != nil {
-			return h.createErrorResponse(http.StatusForbidden, err.Error())
+			h.logger.DebugContext(httpReq.Context(), "Pre-request hook denied changeset request", "error", err)
+			return h.createErrorResponse(http.StatusForbidden, "Forbidden")
 		}
 		if hookCtx != nil {
 			ctx = hookCtx
