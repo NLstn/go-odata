@@ -1648,12 +1648,27 @@ func calculateNextLink(meta *metadata.EntityMetadata, queryOptions *query.QueryO
 	return nil, false
 }
 
-// An after-read hook may replace an already paged collection.
-func (h *EntityHandler) capOverrideResults(results interface{}) interface{} {
-	if h.maxPageSize > 0 {
-		return h.trimResults(results, h.maxPageSize)
+// Capture the effective limit before invoking an application hook.
+func (h *EntityHandler) afterReadPageLimit(options *query.QueryOptions) int {
+	if options.Top != nil {
+		return *options.Top
 	}
-	return results
+	if h.maxPageSize > 0 {
+		return h.maxPageSize
+	}
+	return -1
+}
+
+// An after-read hook sees only the current source page. Its replacement
+// cannot be repaged using the source cursor, so reject an oversized result.
+func (h *EntityHandler) validateAfterReadPage(w http.ResponseWriter, r *http.Request, results interface{}, limit int) bool {
+	items := reflect.ValueOf(results)
+	if limit >= 0 && items.Kind() == reflect.Slice && items.Len() > limit {
+		h.logger.Error("After-read collection replacement exceeds page size", "rows", items.Len(), "limit", limit)
+		WriteError(w, r, http.StatusInternalServerError, ErrMsgInternalError, "")
+		return false
+	}
+	return true
 }
 
 func (h *EntityHandler) trimResults(sliceValue interface{}, maxLen int) interface{} {
