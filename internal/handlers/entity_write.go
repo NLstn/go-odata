@@ -952,7 +952,7 @@ func (h *EntityHandler) handleUpdateEntityOverwrite(w http.ResponseWriter, r *ht
 				fmt.Sprintf("Entity with key '%s' not found", entityKey))
 			return
 		}
-		WriteError(w, r, http.StatusInternalServerError, "Error updating entity", err.Error())
+		h.writeHookError(w, r, err, http.StatusInternalServerError, "Error updating entity")
 		return
 	}
 
