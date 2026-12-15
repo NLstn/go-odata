@@ -11,6 +11,8 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+
+	"gorm.io/gorm"
 )
 
 // ParameterDefinition defines a parameter for an action or function.
@@ -56,7 +58,8 @@ type ParameterDefinition struct {
 //     If false, the action is unbound and accessible at the service root.
 //   - EntitySet: Required for bound actions. The entity set name the action is bound to
 //     (e.g., "Products"). Must match a registered entity set. Ignored for unbound actions.
-//   - Handler: The function that implements the action logic. See ActionHandler for signature details.
+//   - Handler: A legacy action handler. Set exactly one of Handler and TransactionalHandler.
+//   - TransactionalHandler: A handler that receives the database transaction.
 //   - Parameters: Definitions for action parameters. Parameters are passed in the JSON request body.
 //     Can be empty if the action takes no parameters beyond the binding parameter.
 //   - ParameterStructType: Optional. If set, parameters are automatically derived from the struct
@@ -104,13 +107,14 @@ type ParameterDefinition struct {
 //	    },
 //	})
 type ActionDefinition struct {
-	Name                string
-	IsBound             bool
-	EntitySet           string // For bound actions, the entity set it's bound to
-	Handler             ActionHandler
-	Parameters          []ParameterDefinition
-	ParameterStructType reflect.Type
-	ReturnType          reflect.Type // nil if no return value
+	Name                 string
+	IsBound              bool
+	EntitySet            string // For bound actions, the entity set it's bound to
+	Handler              ActionHandler
+	Parameters           []ParameterDefinition
+	ParameterStructType  reflect.Type
+	ReturnType           reflect.Type // nil if no return value
+	TransactionalHandler TransactionalActionHandler
 }
 
 // FunctionDefinition defines an OData function that computes and returns values.
@@ -224,6 +228,10 @@ type FunctionDefinition struct {
 //	    return json.NewEncoder(w).Encode(response)
 //	}
 type ActionHandler func(w http.ResponseWriter, r *http.Request, ctx interface{}, params map[string]interface{}) error
+
+// TransactionalActionHandler receives the active database transaction.
+// Do not commit, roll back, or retain tx; the service owns its lifetime.
+type TransactionalActionHandler func(w http.ResponseWriter, r *http.Request, binding any, params map[string]any, tx *gorm.DB) error
 
 // FunctionHandler is the function signature for function handlers.
 //

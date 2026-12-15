@@ -552,6 +552,7 @@ func NewServiceWithConfig(db *gorm.DB, cfg ServiceConfig) (*Service, error) {
 	s.metadataHandler.SetEntityContainerAnnotations(s.entityContainerAnnotations)
 	s.serviceDocumentHandler.SetPolicy(s.policy)
 	s.operationsHandler = operations.NewHandler(s.actions, s.functions, s.handlers, s.entities, s.namespace, logger)
+	s.operationsHandler.SetTransactionStore(s.store)
 	// Initialize batch handler with reference to service's internal handler (for changesets)
 	s.batchHandler = handlers.NewBatchHandlerWithStore(s.store, handlersMap, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.serveHTTP(w, r, false)
@@ -1446,6 +1447,10 @@ type (
 	// See the full documentation on this type for parameter descriptions and examples.
 	ActionHandler = actions.ActionHandler
 
+	// TransactionalActionHandler receives a database transaction when used in
+	// ActionDefinition.TransactionalHandler. The service owns its lifetime.
+	TransactionalActionHandler = actions.TransactionalActionHandler
+
 	// FunctionHandler is the function signature for implementing function logic.
 	// Return the computed value and nil error on success; return nil and error on failure.
 	// See the full documentation on this type for parameter descriptions and examples.
@@ -1599,37 +1604,14 @@ type (
 // See documentation/actions-and-functions.md for comprehensive examples and best practices.
 
 func (s *Service) RegisterAction(action actions.ActionDefinition) error {
-	return s.registerAction(action, false)
-}
-
-// TransactionalActionHandler receives the active database session in addition to
-// the usual action inputs. Inside a changeset, db is the shared transaction.
-type TransactionalActionHandler func(w http.ResponseWriter, r *http.Request, binding any, params map[string]any, db *gorm.DB) error
-
-// RegisterTransactionalAction opts an action into changesets. Leave action.Handler
-// unset and perform all transactional database work through the supplied db.
-// Inside a changeset, do not commit, roll back, or retain db; go-odata owns its
-// lifetime. Outside a changeset, db is the normal request-scoped service session.
-func (s *Service) RegisterTransactionalAction(action ActionDefinition, handler TransactionalActionHandler) error {
-	if handler == nil || action.Handler != nil {
-		return fmt.Errorf("provide only a transactional action handler")
-	}
-	action.Handler = func(w http.ResponseWriter, r *http.Request, binding any, params map[string]any) error {
-		db, ok := handlers.TransactionFromContext(r.Context())
-		if !ok {
-			db = s.db
-		}
-		return handler(w, r, binding, params, db.WithContext(r.Context()))
-	}
-	return s.registerAction(action, true)
-}
-
-func (s *Service) registerAction(action actions.ActionDefinition, transactional bool) error {
 	if action.Name == "" {
 		return fmt.Errorf("action name cannot be empty")
 	}
-	if action.Handler == nil {
+	if action.Handler == nil && action.TransactionalHandler == nil {
 		return fmt.Errorf("action handler cannot be nil")
+	}
+	if action.Handler != nil && action.TransactionalHandler != nil {
+		return fmt.Errorf("action must specify either Handler or TransactionalHandler, not both")
 	}
 	if action.ParameterStructType != nil {
 		derived, err := actions.ParameterDefinitionsFromStruct(action.ParameterStructType)
@@ -1662,9 +1644,6 @@ func (s *Service) registerAction(action actions.ActionDefinition, transactional 
 
 	// Add to the list of overloads
 	s.actions[action.Name] = append(s.actions[action.Name], &action)
-	if transactional {
-		s.operationsHandler.AllowChangesetAction(&action)
-	}
 	s.logger.Debug("Registered action",
 		"name", action.Name,
 		"bound", action.IsBound,

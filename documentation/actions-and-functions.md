@@ -13,7 +13,7 @@ This guide covers how to register and implement custom OData actions and functio
 - [Accessing OData Query Options](#accessing-odata-query-options)
 - [Functions](#functions)
 - [Actions](#actions)
-  - [Actions in batch changesets](#actions-in-batch-changesets)
+  - [Transactional actions](#transactional-actions)
 - [Parameter Types](#parameter-types)
 - [Best Practices](#best-practices)
 
@@ -43,6 +43,7 @@ type ActionDefinition struct {
     Parameters          []ParameterDefinition // Action parameters (from JSON body)
     ParameterStructType reflect.Type     // Optional: derive parameters from struct
     ReturnType          reflect.Type     // Return type, or nil for no return value
+    TransactionalHandler TransactionalActionHandler // Optional alternative to Handler
 }
 ```
 
@@ -56,7 +57,8 @@ type ActionDefinition struct {
 
 - **EntitySet**: Required when `IsBound` is `true`. Must match a registered entity set name (e.g., "Products").
 
-- **Handler**: The function implementing the action. See [ActionHandler](#actionhandler) for signature details.
+- **Handler**: The legacy action callback, used outside changesets. See [ActionHandler](#actionhandler).
+- **TransactionalHandler**: An alternative callback that receives a database transaction. Set exactly one of the two handler fields. See [transactional actions](#transactional-actions).
 
 - **Parameters**: List of parameter definitions. Parameters are passed in the JSON request body. Can be empty.
 
@@ -322,41 +324,42 @@ GET /Products(1)/GetTotalPrice?taxRate=0.08
 
 Actions can modify data and are invoked with POST.
 
-### Actions in batch changesets
+### Transactional actions
 
-Register actions that can safely share a changeset's database transaction with
-`RegisterTransactionalAction`. This applies to multipart changesets and JSON
-batch atomicity groups. The `ActionDefinition` is unchanged; leave its `Handler`
-field unset and pass the new handler separately.
+For database writes, use `RegisterAction` with `ActionDefinition.TransactionalHandler`
+instead of `Handler`. The library opens a transaction for a standalone action,
+or reuses the existing transaction in a multipart changeset or JSON atomicity
+group. The handler uses the supplied database in either case.
 
 ```go
-err := service.RegisterTransactionalAction(odata.ActionDefinition{
+err := service.RegisterAction(odata.ActionDefinition{
     Name:      "Archive",
     IsBound:   true,
     EntitySet: "Products",
-}, func(w http.ResponseWriter, r *http.Request, binding any, params map[string]any, db *gorm.DB) error {
-    product := binding.(*Product)
-    if err := db.Model(product).Update("archived", true).Error; err != nil {
-        return err
-    }
-    w.WriteHeader(http.StatusNoContent)
-    return nil
+    TransactionalHandler: func(w http.ResponseWriter, r *http.Request, binding any, params map[string]any, tx *gorm.DB) error {
+        product := binding.(*Product)
+        if err := tx.Model(product).Update("archived", true).Error; err != nil {
+            return err
+        }
+        w.WriteHeader(http.StatusNoContent)
+        return nil
+    },
 })
 ```
 
 For a direct entity binding (for example `Products(1)/MyService.Archive`), the
-handler sees the row as it exists inside that transaction, including preceding
-writes in the changeset. Service-root actions are also supported and have no
-bound entity. Outside a batch changeset, the supplied database is the normal
-request-scoped service session, not an automatically opened transaction.
+handler sees the row inside the transaction, including preceding writes in a
+changeset. Service-root actions are also supported and have no bound entity.
+For an individual call, the library sends a success response only after the
+commit succeeds.
 
-Use only the supplied database for changeset reads and writes. Do not retain
-it, commit it, or roll it back yourself. A failure rolls back changes made through
-that transaction; work on a separate database session or external side effects
-such as sending email are not covered. The application remains responsible for
+Read and write through the supplied transaction. Do not retain it, commit it, or
+roll it back yourself. A failure rolls back database changes made through that
+transaction; separate database sessions or external side effects such as
+sending email are not covered. The application remains responsible for
 authorizing any additional reads or writes made by its handler.
-Actions registered with `RegisterAction` continue to work outside changesets and
-are rejected inside one because they have not opted into its transaction.
+Legacy `Handler` callbacks continue to work as before outside changesets; inside
+a changeset they are rejected rather than executing outside its transaction.
 
 ### Unbound Action
 
