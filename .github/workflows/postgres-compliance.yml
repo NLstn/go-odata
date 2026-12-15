@@ -63,6 +63,16 @@ jobs:
         createdb odata_literals
         go test -count=1 -v ./test -run '^Test(AuthorizedAggregationSource|AuthorizedExpansionScope|CollectionPolicyBindsStringLiterals)Postgres$'
 
+    - name: Test actions in PostgreSQL changesets
+      env:
+        PGHOST: localhost
+        PGUSER: odata
+        PGPASSWORD: odata_test
+        ODATA_ACTIONS_TEST_POSTGRES_DSN: "dbname=odata_actions sslmode=disable"
+      run: |
+        createdb odata_actions
+        go test -count=1 -v ./test -run '^TestChangesetActionsPostgres$'
+
     - name: Build compliance server
       run: cd cmd/complianceserver && go build -o "$RUNNER_TEMP/complianceserver" .
 

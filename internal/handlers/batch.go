@@ -38,7 +38,8 @@ type BatchHandler struct {
 	logger        *slog.Logger
 	observability *observability.Config
 	// preRequestHook is called before each sub-request is processed.
-	preRequestHook func(r *http.Request) (context.Context, error)
+	preRequestHook  func(r *http.Request) (context.Context, error)
+	changesetAction func(http.ResponseWriter, *http.Request) bool
 	// maxBatchSize limits the maximum number of sub-requests allowed in a batch
 	maxBatchSize int
 }
@@ -80,6 +81,11 @@ func (h *BatchHandler) SetObservability(cfg *observability.Config) {
 // This enables authentication and context enrichment for all batch operations.
 func (h *BatchHandler) SetPreRequestHook(hook func(r *http.Request) (context.Context, error)) {
 	h.preRequestHook = hook
+}
+
+// SetChangesetActionHandler installs the POST action dispatcher used by changesets.
+func (h *BatchHandler) SetChangesetActionHandler(handler func(http.ResponseWriter, *http.Request) bool) {
+	h.changesetAction = handler
 }
 
 // batchRequest represents a single request within a batch
@@ -340,6 +346,7 @@ func (h *BatchHandler) processChangeset(r io.Reader, boundary string, remainingC
 		return []batchResponse{h.createErrorResponse(http.StatusInternalServerError, "Failed to start transaction")}, false
 	}
 	tx := txAdapter.DB()
+	defer func() { _ = tx.Rollback().Error }()
 
 	pendingEvents := make([]pendingChangeEvent, 0)
 
@@ -915,7 +922,9 @@ func (h *BatchHandler) executeRequestInTransaction(req *batchRequest, tx *gorm.D
 
 	// Execute request
 	recorder := httptest.NewRecorder()
-	serviceHandler.ServeHTTP(recorder, httpReq)
+	if h.changesetAction == nil || !h.changesetAction(recorder, httpReq) {
+		serviceHandler.ServeHTTP(recorder, httpReq)
+	}
 
 	return batchResponse{
 		StatusCode: recorder.Code,
@@ -1159,6 +1168,16 @@ func (h *BatchHandler) handleJSONBatch(w http.ResponseWriter, r *http.Request, m
 	// Processing state
 	failedIDs := make(map[string]bool)
 	groups := make(map[string]*jsonGroupState)
+	rollbackOpenGroups := func() {
+		// Roll back groups left open by early exits, including a handler panic.
+		for _, gs := range groups {
+			if !gs.committed && !gs.failed && gs.tx != nil {
+				gs.tx.Rollback()
+				gs.tx = nil
+			}
+		}
+	}
+	defer rollbackOpenGroups()
 	responses := make([]jsonBatchResponseItem, 0, len(envelope.Requests))
 
 	for i, item := range envelope.Requests {
@@ -1333,12 +1352,7 @@ func (h *BatchHandler) handleJSONBatch(w http.ResponseWriter, r *http.Request, m
 		}
 	}
 
-	// Roll back any group transaction that was never committed (early exit).
-	for _, gs := range groups {
-		if !gs.committed && !gs.failed && gs.tx != nil {
-			gs.tx.Rollback()
-		}
-	}
+	rollbackOpenGroups()
 
 	if continueOnError && negotiated.Is402OrLater() {
 		for _, part := range responses {

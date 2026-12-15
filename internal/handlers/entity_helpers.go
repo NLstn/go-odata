@@ -168,9 +168,13 @@ func (h *EntityHandler) fetchEntityByKey(ctx context.Context, entityKey string, 
 		return resultIface, nil
 	}
 
+	return h.fetchEntityByKeyDB(ctx, h.db, entityKey, queryOptions, scopes)
+}
+
+func (h *EntityHandler) fetchEntityByKeyDB(ctx context.Context, db *gorm.DB, entityKey string, queryOptions *query.QueryOptions, scopes []func(*gorm.DB) *gorm.DB) (interface{}, error) {
 	result := reflect.New(h.metadata.EntityType).Interface()
 
-	db := h.db.WithContext(ctx)
+	db = db.WithContext(ctx)
 
 	if len(scopes) > 0 {
 		db = db.Scopes(scopes...)

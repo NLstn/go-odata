@@ -13,6 +13,7 @@ This guide covers how to register and implement custom OData actions and functio
 - [Accessing OData Query Options](#accessing-odata-query-options)
 - [Functions](#functions)
 - [Actions](#actions)
+  - [Actions in batch changesets](#actions-in-batch-changesets)
 - [Parameter Types](#parameter-types)
 - [Best Practices](#best-practices)
 
@@ -320,6 +321,42 @@ GET /Products(1)/GetTotalPrice?taxRate=0.08
 ## Actions
 
 Actions can modify data and are invoked with POST.
+
+### Actions in batch changesets
+
+Register actions that can safely share a changeset's database transaction with
+`RegisterTransactionalAction`. This applies to multipart changesets and JSON
+batch atomicity groups. The `ActionDefinition` is unchanged; leave its `Handler`
+field unset and pass the new handler separately.
+
+```go
+err := service.RegisterTransactionalAction(odata.ActionDefinition{
+    Name:      "Archive",
+    IsBound:   true,
+    EntitySet: "Products",
+}, func(w http.ResponseWriter, r *http.Request, binding any, params map[string]any, db *gorm.DB) error {
+    product := binding.(*Product)
+    if err := db.Model(product).Update("archived", true).Error; err != nil {
+        return err
+    }
+    w.WriteHeader(http.StatusNoContent)
+    return nil
+})
+```
+
+For a direct entity binding (for example `Products(1)/MyService.Archive`), the
+handler sees the row as it exists inside that transaction, including preceding
+writes in the changeset. Service-root actions are also supported and have no
+bound entity. Outside a batch changeset, the supplied database is the normal
+request-scoped service session, not an automatically opened transaction.
+
+Use only the supplied database for changeset reads and writes. Do not retain
+it, commit it, or roll it back yourself. A failure rolls back changes made through
+that transaction; work on a separate database session or external side effects
+such as sending email are not covered. The application remains responsible for
+authorizing any additional reads or writes made by its handler.
+Actions registered with `RegisterAction` continue to work outside changesets and
+are rejected inside one because they have not opted into its transaction.
 
 ### Unbound Action
 

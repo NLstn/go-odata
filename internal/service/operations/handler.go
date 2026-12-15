@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
@@ -18,13 +19,14 @@ import (
 
 // Handler orchestrates the execution of OData actions and functions.
 type Handler struct {
-	actions   map[string][]*actions.ActionDefinition
-	functions map[string][]*actions.FunctionDefinition
-	handlers  map[string]*handlers.EntityHandler
-	entities  map[string]*metadata.EntityMetadata
-	namespace string
-	logger    Logger
-	policy    auth.Policy
+	actions          map[string][]*actions.ActionDefinition
+	functions        map[string][]*actions.FunctionDefinition
+	handlers         map[string]*handlers.EntityHandler
+	entities         map[string]*metadata.EntityMetadata
+	namespace        string
+	logger           Logger
+	policy           auth.Policy
+	changesetActions map[*actions.ActionDefinition]struct{}
 }
 
 // Logger captures the subset of slog.Logger functionality required by the handler.
@@ -64,6 +66,14 @@ func (h *Handler) SetNamespace(namespace string) {
 // SetPolicy sets the authorization policy for the handler.
 func (h *Handler) SetPolicy(policy auth.Policy) {
 	h.policy = policy
+}
+
+// AllowChangesetAction records an explicit transaction-aware registration.
+func (h *Handler) AllowChangesetAction(action *actions.ActionDefinition) {
+	if h.changesetActions == nil {
+		h.changesetActions = make(map[*actions.ActionDefinition]struct{})
+	}
+	h.changesetActions[action] = struct{}{}
 }
 
 type invocationError struct {
@@ -119,6 +129,15 @@ func (h *Handler) HandleActionOrFunction(w http.ResponseWriter, r *http.Request,
 		// Check authorization before executing action
 		resource := h.buildResourceDescriptor(entitySet, name, isBound)
 		if !h.authorizeRequest(w, r, resource, auth.OperationAction) {
+			return
+		}
+
+		if _, transactional := h.changesetActions[actionDef]; transactional {
+			h.handleTransactionalAction(w, r, actionDef, key, entitySet, params)
+			return
+		}
+		if _, inChangeset := handlers.TransactionFromContext(r.Context()); inChangeset {
+			h.writeError(w, r, &invocationError{status: http.StatusBadRequest, message: "Action does not support changesets"})
 			return
 		}
 
@@ -365,6 +384,55 @@ func (h *Handler) buildResourceDescriptor(entitySet string, name string, isBound
 	resource.PropertyPath = []string{name}
 
 	return resource
+}
+
+func (h *Handler) handleTransactionalAction(w http.ResponseWriter, r *http.Request, action *actions.ActionDefinition, key, entitySet string, params map[string]any) {
+	var binding any
+	if action.IsBound && key != "" {
+		handler := h.handlers[entitySet]
+		if handler == nil {
+			h.writeError(w, r, &invocationError{status: http.StatusNotFound, message: "Entity set not found"})
+			return
+		}
+		entity, err := handler.FetchTransactionalActionBinding(r, key)
+		if handlers.IsNotFoundError(err) {
+			h.writeError(w, r, &invocationError{status: http.StatusNotFound, message: "Entity not found"})
+			return
+		}
+		if err != nil {
+			h.writeHandlerError(w, r, err, "Action binding failed")
+			return
+		}
+		resource := h.buildResourceDescriptor(entitySet, action.Name, true)
+		resource.Entity = entity
+		if !h.authorizeRequest(w, r, resource, auth.OperationAction) {
+			return
+		}
+		binding = entity
+	}
+
+	// Do not let an early successful response hide a later handler error
+	// from the changeset executor and incorrectly commit the transaction.
+	recorder := httptest.NewRecorder()
+	if err := action.Handler(recorder, r, binding, params); err != nil {
+		h.writeHandlerError(w, r, err, "Action failed")
+		return
+	}
+	result := recorder.Result()
+	defer func() {
+		if err := result.Body.Close(); err != nil {
+			h.logError("Error closing buffered action response", err)
+		}
+	}()
+	for name, values := range result.Header {
+		w.Header()[name] = values
+	}
+	w.WriteHeader(result.StatusCode)
+	if recorder.Body.Len() > 0 {
+		if _, err := w.Write(recorder.Body.Bytes()); err != nil {
+			h.logError("Error writing action response", err)
+		}
+	}
 }
 
 func (h *Handler) loadBoundContext(entitySet, key string) (interface{}, *invocationError) {
