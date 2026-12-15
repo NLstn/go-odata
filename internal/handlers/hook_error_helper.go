@@ -34,11 +34,8 @@ func extractHookErrorDetails(err error, defaultStatus int, defaultCode string) (
 	return true, status, message, details
 }
 
-// writeHookError writes a hook error response, checking for custom HookError types
-// with custom status codes. If the error is a HookError with a StatusCode set,
-// uses that status code; otherwise falls back to the defaultStatus.
-//
-//nolint:unparam // defaultStatus is kept as parameter for potential future use with different defaults
+// writeHookError writes structured ODataError and HookError responses, using
+// the supplied defaults for errors that do not specify a status or message.
 func (h *EntityHandler) writeHookError(w http.ResponseWriter, r *http.Request, err error, defaultStatus int, defaultCode string) {
 	if err == nil {
 		return
