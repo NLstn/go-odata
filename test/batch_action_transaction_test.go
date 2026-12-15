@@ -127,8 +127,11 @@ func testChangesetActions(t *testing.T, dsn string) {
 						if err := svc.RegisterAction(definition); err != nil {
 							t.Fatal(err)
 						}
-					} else if err := svc.RegisterTransactionalAction(definition, handler); err != nil {
-						t.Fatal(err)
+					} else {
+						definition.TransactionalHandler = handler
+						if err := svc.RegisterAction(definition); err != nil {
+							t.Fatal(err)
+						}
 					}
 					requests := []changesetActionRequest{
 						{http.MethodPatch, "/ChangesetActionRecords(1)", `{"Label":"changed"}`},
@@ -202,4 +205,77 @@ func changesetActionBatch(t *testing.T, format string, requests []changesetActio
 	}
 	lines = append(lines, "--group--", "--batch--", "")
 	return strings.Join(lines, "\r\n"), "multipart/mixed; boundary=batch"
+}
+
+func TestStandaloneTransactionalAction(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		wantStatus  int
+		wantTouched bool
+	}{
+		{"commit", http.StatusNoContent, true},
+		{"handler error after response", http.StatusConflict, false},
+		{"handler error status", http.StatusBadRequest, false},
+		{"commit error after response", http.StatusInternalServerError, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openAuthorizationDB(t, sqlite.Open("file:"+filepath.Join(t.TempDir(), "standalone.db")+"?_foreign_keys=1"))
+			if err := db.AutoMigrate(&ChangesetActionRecord{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Create(&ChangesetActionRecord{ID: 1}).Error; err != nil {
+				t.Fatal(err)
+			}
+			for _, ddl := range []string{
+				"CREATE TABLE action_parents (id INTEGER PRIMARY KEY)",
+				"CREATE TABLE action_items (parent_id INTEGER REFERENCES action_parents(id) DEFERRABLE INITIALLY DEFERRED)",
+			} {
+				if err := db.Exec(ddl).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			service, err := odata.NewService(db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = service.Close() })
+			if err := service.RegisterAction(odata.ActionDefinition{Name: "Touch", TransactionalHandler: func(w http.ResponseWriter, _ *http.Request, _ any, _ map[string]any, tx *gorm.DB) error {
+				if err := tx.Model(&ChangesetActionRecord{}).Where("id = ?", 1).Update("touched", true).Error; err != nil {
+					return err
+				}
+				switch tc.name {
+				case "handler error status":
+					w.WriteHeader(http.StatusBadRequest)
+				case "handler error after response":
+					w.WriteHeader(http.StatusNoContent)
+					return odata.NewHookError(http.StatusConflict, "abort action")
+				case "commit error after response":
+					if err := tx.Exec("INSERT INTO action_items (parent_id) VALUES (123)").Error; err != nil {
+						return fmt.Errorf("deferred insert unexpectedly failed: %w", err)
+					}
+					w.Header().Set("X-Action-Success", "true")
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					w.WriteHeader(http.StatusNoContent)
+				}
+				return nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			res := authorizationRequest(service, "POST", "/Touch", `{}`, map[string]string{"Content-Type": "application/json"})
+			if res.Code != tc.wantStatus {
+				t.Fatalf("status: got %d, want %d; %s", res.Code, tc.wantStatus, res.Body)
+			}
+			if tc.name == "commit error after response" && (!strings.Contains(res.Body.String(), "Failed to commit action transaction") || res.Header().Get("X-Action-Success") != "") {
+				t.Fatalf("commit error was masked: headers=%v body=%s", res.Header(), res.Body)
+			}
+			var row ChangesetActionRecord
+			if err := db.First(&row, 1).Error; err != nil {
+				t.Fatal(err)
+			}
+			if row.Touched != tc.wantTouched {
+				t.Fatalf("write: got touched=%t, want %t", row.Touched, tc.wantTouched)
+			}
+		})
+	}
 }

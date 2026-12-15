@@ -15,18 +15,19 @@ import (
 	"github.com/nlstn/go-odata/internal/metadata"
 	"github.com/nlstn/go-odata/internal/query"
 	"github.com/nlstn/go-odata/internal/response"
+	"github.com/nlstn/go-odata/internal/storage"
 )
 
 // Handler orchestrates the execution of OData actions and functions.
 type Handler struct {
-	actions          map[string][]*actions.ActionDefinition
-	functions        map[string][]*actions.FunctionDefinition
-	handlers         map[string]*handlers.EntityHandler
-	entities         map[string]*metadata.EntityMetadata
-	namespace        string
-	logger           Logger
-	policy           auth.Policy
-	changesetActions map[*actions.ActionDefinition]struct{}
+	actions   map[string][]*actions.ActionDefinition
+	functions map[string][]*actions.FunctionDefinition
+	handlers  map[string]*handlers.EntityHandler
+	entities  map[string]*metadata.EntityMetadata
+	namespace string
+	logger    Logger
+	policy    auth.Policy
+	store     storage.Store
 }
 
 // Logger captures the subset of slog.Logger functionality required by the handler.
@@ -68,12 +69,9 @@ func (h *Handler) SetPolicy(policy auth.Policy) {
 	h.policy = policy
 }
 
-// AllowChangesetAction records an explicit transaction-aware registration.
-func (h *Handler) AllowChangesetAction(action *actions.ActionDefinition) {
-	if h.changesetActions == nil {
-		h.changesetActions = make(map[*actions.ActionDefinition]struct{})
-	}
-	h.changesetActions[action] = struct{}{}
+// SetTransactionStore supplies the database store for standalone actions.
+func (h *Handler) SetTransactionStore(store storage.Store) {
+	h.store = store
 }
 
 type invocationError struct {
@@ -132,7 +130,7 @@ func (h *Handler) HandleActionOrFunction(w http.ResponseWriter, r *http.Request,
 			return
 		}
 
-		if _, transactional := h.changesetActions[actionDef]; transactional {
+		if actionDef.TransactionalHandler != nil {
 			h.handleTransactionalAction(w, r, actionDef, key, entitySet, params)
 			return
 		}
@@ -387,6 +385,33 @@ func (h *Handler) buildResourceDescriptor(entitySet string, name string, isBound
 }
 
 func (h *Handler) handleTransactionalAction(w http.ResponseWriter, r *http.Request, action *actions.ActionDefinition, key, entitySet string, params map[string]any) {
+	var owned storage.Tx
+	db, shared := handlers.TransactionFromContext(r.Context())
+	if !shared {
+		if h.store == nil {
+			h.writeError(w, r, &invocationError{status: http.StatusInternalServerError, message: "Failed to start action transaction"})
+			return
+		}
+		tx, err := h.store.Begin(r.Context())
+		if err != nil {
+			h.logError("Error starting action transaction", err)
+			h.writeError(w, r, &invocationError{status: http.StatusInternalServerError, message: "Failed to start action transaction"})
+			return
+		}
+		owned = tx
+		db = owned.DB()
+		r = handlers.WithActionTransaction(r, db)
+	}
+	rollback := func() {
+		if owned != nil {
+			if err := owned.Rollback(); err != nil {
+				h.logError("Error rolling back action transaction", err)
+			}
+			owned = nil
+		}
+	}
+	defer rollback()
+
 	var binding any
 	if action.IsBound && key != "" {
 		handler := h.handlers[entitySet]
@@ -414,7 +439,7 @@ func (h *Handler) handleTransactionalAction(w http.ResponseWriter, r *http.Reque
 	// Do not let an early successful response hide a later handler error
 	// from the changeset executor and incorrectly commit the transaction.
 	recorder := httptest.NewRecorder()
-	if err := action.Handler(recorder, r, binding, params); err != nil {
+	if err := action.TransactionalHandler(recorder, r, binding, params, db.WithContext(r.Context())); err != nil {
 		h.writeHandlerError(w, r, err, "Action failed")
 		return
 	}
@@ -424,6 +449,19 @@ func (h *Handler) handleTransactionalAction(w http.ResponseWriter, r *http.Reque
 			h.logError("Error closing buffered action response", err)
 		}
 	}()
+	// Only the owner commits or rolls back. A changeset will finalize its
+	// own transaction after every subrequest has finished.
+	if owned != nil {
+		if result.StatusCode < http.StatusOK || result.StatusCode >= http.StatusMultipleChoices {
+			rollback()
+		} else if err := owned.Commit(); err != nil {
+			h.logError("Error committing action transaction", err)
+			h.writeError(w, r, &invocationError{status: http.StatusInternalServerError, message: "Failed to commit action transaction"})
+			return
+		} else {
+			owned = nil
+		}
+	}
 	for name, values := range result.Header {
 		w.Header()[name] = values
 	}

@@ -54,6 +54,11 @@ func requestWithTransaction(r *http.Request, tx *gorm.DB) *http.Request {
 	return r.WithContext(withTransaction(r.Context(), tx))
 }
 
+// WithActionTransaction attaches a standalone action's transaction to its request.
+func WithActionTransaction(r *http.Request, tx *gorm.DB) *http.Request {
+	return requestWithTransaction(r, tx)
+}
+
 // addPendingChangeEvents appends change tracking events to the shared transaction collector.
 func addPendingChangeEvents(ctx context.Context, handler *EntityHandler, events []changeEvent) {
 	if ctx == nil || len(events) == 0 {
