@@ -13,6 +13,7 @@ import (
 
 	"github.com/nlstn/go-odata/internal/auth"
 	"github.com/nlstn/go-odata/internal/cache"
+	"github.com/nlstn/go-odata/internal/hookerrors"
 	"github.com/nlstn/go-odata/internal/metadata"
 	"github.com/nlstn/go-odata/internal/observability"
 	"github.com/nlstn/go-odata/internal/query"
@@ -378,6 +379,31 @@ func (h *EntityHandler) FetchEntity(entityKey string) (interface{}, error) {
 	// Use empty query options since we just need to verify entity exists
 	queryOptions := &query.QueryOptions{}
 	return h.fetchEntityByKey(context.Background(), entityKey, queryOptions, nil)
+}
+
+// FetchTransactionalActionBinding reads the bound row using the active
+// database session and mandatory query policy, without a snapshot cache.
+func (h *EntityHandler) FetchTransactionalActionBinding(r *http.Request, entityKey string) (interface{}, error) {
+	db, ok := TransactionFromContext(r.Context())
+	if !ok {
+		db = h.db
+	}
+	if h.metadata.IsVirtual {
+		return nil, &hookerrors.HookError{StatusCode: http.StatusBadRequest, Message: "Transactional action binding requires a database-backed entity"}
+	}
+	filter, err := policyQueryFilter(r, h.policy, buildEntityResourceDescriptor(h.metadata, entityKey, nil))
+	if err != nil {
+		return nil, &hookerrors.HookError{StatusCode: http.StatusForbidden, Message: "Action binding is not authorized"}
+	}
+	scope, err := query.SourcePolicyScope(db, filter, h.metadata)
+	if err != nil {
+		return nil, &hookerrors.HookError{StatusCode: http.StatusForbidden, Message: "Action binding is not authorized"}
+	}
+	var scopes []func(*gorm.DB) *gorm.DB
+	if scope != nil {
+		scopes = append(scopes, scope)
+	}
+	return h.fetchEntityByKeyDB(r.Context(), db, entityKey, &query.QueryOptions{}, scopes)
 }
 
 // IsNotFoundError checks if an error is a "not found" error

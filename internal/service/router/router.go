@@ -869,6 +869,42 @@ func (r *Router) serializeKeyMap(keyMap map[string]string) string {
 	return strings.Join(parts, ",")
 }
 
+// TryChangesetAction dispatches a registered POST action without routing other
+// changeset requests through the regular (non-transactional) entity handlers.
+func (r *Router) TryChangesetAction(w http.ResponseWriter, req *http.Request) bool {
+	if req.Method != http.MethodPost {
+		return false
+	}
+	path := strings.TrimPrefix(req.URL.Path, "/")
+	var binding string
+	segment := path
+	slash := strings.LastIndexByte(path, '/')
+	bound := slash >= 0
+	if bound {
+		binding, segment = path[:slash], path[slash+1:]
+	}
+	name, ok := r.resolveBoundName(segment)
+	if !ok || len(r.actions[name]) == 0 {
+		return false
+	}
+	var set, key string
+	if bound {
+		components, err := response.ParseODataURLComponents(binding)
+		if err != nil || components.EntitySet == "" || components.NavigationProperty != "" ||
+			components.TypeCast != "" || components.IsRef || components.IsCount || components.IsValue {
+			return false
+		}
+		set, key = components.EntitySet, r.getKeyString(components)
+	}
+	for _, def := range r.actions[name] {
+		if def.IsBound == bound && (!bound || def.EntitySet == set) {
+			r.actionInvoker(w, req, name, key, bound, set)
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Router) isActionOrFunction(name string) bool {
 	if name == "" {
 		return false
