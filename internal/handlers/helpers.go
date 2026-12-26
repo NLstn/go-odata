@@ -822,7 +822,7 @@ func (h *EntityHandler) buildOrderedEntityResponseWithMetadata(result interface{
 	// Add named stream property annotations per OData spec §8.8
 	if metadataLevel != "none" && entityID != "" && h.metadata != nil {
 		for _, streamProp := range h.metadata.StreamProperties {
-			readLink := entityID + "/" + streamProp.JsonName + "/$value"
+			readLink := entityID + "/" + streamProp.JsonName
 			odataResponse.Set(streamProp.JsonName+"@odata.mediaReadLink", readLink)
 
 			if streamProp.StreamContentTypeField != "" {

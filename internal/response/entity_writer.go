@@ -360,7 +360,7 @@ func writeFastEntity(buf *bytes.Buffer, entity reflect.Value, ctx *fastEntityCon
 			streamProp := &ctx.fullMetadata.StreamProperties[i]
 			entityURL := ctx.baseURL + "/" + ctx.entitySetName + "(" + keySegment + ")"
 			writeKey(streamProp.JsonName + "@odata.mediaReadLink")
-			if err := writeJSONString(buf, entityURL+"/"+streamProp.JsonName+"/$value", enc); err != nil {
+			if err := writeJSONString(buf, entityURL+"/"+streamProp.JsonName, enc); err != nil {
 				return err
 			}
 			if streamProp.StreamContentTypeField != "" {

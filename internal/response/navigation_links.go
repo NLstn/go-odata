@@ -318,7 +318,7 @@ func processStructEntityOrderedInto(entityMap *OrderedMap, entity reflect.Value,
 	if fullMetadata != nil && metadataLevel != "none" && keySegment != "" {
 		for _, streamProp := range fullMetadata.StreamProperties {
 			entityURL := baseURL + "/" + entitySetName + "(" + keySegment + ")"
-			readLink := entityURL + "/" + streamProp.JsonName + "/$value"
+			readLink := entityURL + "/" + streamProp.JsonName
 			entityMap.Set(streamProp.JsonName+"@odata.mediaReadLink", readLink)
 
 			if streamProp.StreamContentTypeField != "" {
