@@ -74,6 +74,7 @@ func (h *EntityHandler) handleGetComplexTypeProperty(w http.ResponseWriter, r *h
 	contextSegments := []string{complexProp.JsonName}
 	currentValue := dereferenceValue(fieldValue)
 	currentType := dereferenceType(complexProp.Type)
+	currentProp := complexProp
 
 	// Traverse nested segments, if any
 	for idx, segment := range propertySegments[1:] {
@@ -91,6 +92,7 @@ func (h *EntityHandler) handleGetComplexTypeProperty(w http.ResponseWriter, r *h
 		}
 
 		contextSegments = append(contextSegments, resolvedJSONName)
+		currentProp = currentProp.FindComplexField(resolvedJSONName)
 		currentValue = resolved
 		currentType = resolvedType
 
@@ -105,7 +107,7 @@ func (h *EntityHandler) handleGetComplexTypeProperty(w http.ResponseWriter, r *h
 		}
 	}
 
-	h.writeResolvedComplexValue(w, r, contextPath, contextSegments, currentValue, currentType, isValue)
+	h.writeResolvedComplexValue(w, r, contextPath, contextSegments, currentValue, currentType, currentProp, isValue)
 }
 
 // handleOptionsComplexTypeProperty handles OPTIONS requests for complex properties
@@ -171,7 +173,7 @@ func (h *EntityHandler) writeComplexSegmentNullError(w http.ResponseWriter, r *h
 }
 
 // writeResolvedComplexValue writes the resolved complex property (or nested primitive) response
-func (h *EntityHandler) writeResolvedComplexValue(w http.ResponseWriter, r *http.Request, entityPath string, contextSegments []string, value reflect.Value, valueType reflect.Type, isValue bool) {
+func (h *EntityHandler) writeResolvedComplexValue(w http.ResponseWriter, r *http.Request, entityPath string, contextSegments []string, value reflect.Value, valueType reflect.Type, prop *metadata.PropertyMetadata, isValue bool) {
 	if isComplexValue(value, valueType) {
 		if isValue {
 			if err := response.WriteError(w, r, http.StatusBadRequest, "Invalid request",
@@ -187,7 +189,7 @@ func (h *EntityHandler) writeResolvedComplexValue(w http.ResponseWriter, r *http
 		}
 
 		resolvedValue := dereferenceValue(value)
-		h.writeComplexValueResponse(w, r, entityPath, contextSegments, resolvedValue)
+		h.writeComplexValueResponse(w, r, entityPath, contextSegments, resolvedValue, prop)
 		return
 	}
 
@@ -195,17 +197,25 @@ func (h *EntityHandler) writeResolvedComplexValue(w http.ResponseWriter, r *http
 	resolvedValue := dereferenceValue(value)
 
 	if isValue {
-		h.writeRawPropertyValue(w, r, nil, resolvedValue)
+		h.writeRawPropertyValue(w, r, prop, resolvedValue)
 		return
 	}
 
-	h.writePrimitiveComplexPropertyResponse(w, r, entityPath, contextSegments, value)
+	if !resolvedValue.IsValid() || isNullBinary(prop, resolvedValue) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	h.writePrimitiveComplexPropertyResponse(w, r, entityPath, contextSegments, value, prop)
 }
 
 // writeComplexValueResponse serializes a complex value (struct or map) with @odata.context
-func (h *EntityHandler) writeComplexValueResponse(w http.ResponseWriter, r *http.Request, entityPath string, contextSegments []string, value reflect.Value) {
-	metadataLevel := response.GetODataMetadataLevel(r)
-	w.Header().Set(HeaderContentType, fmt.Sprintf("application/json;odata.metadata=%s", metadataLevel))
+func (h *EntityHandler) writeComplexValueResponse(w http.ResponseWriter, r *http.Request, entityPath string, contextSegments []string, value reflect.Value, prop *metadata.PropertyMetadata) {
+	format, ok := h.negotiatePropertyJSON(w, r)
+	if !ok {
+		return
+	}
+	metadataLevel := format.MetadataLevel
+	w.Header().Set(HeaderContentType, format.ContentType)
 	w.WriteHeader(http.StatusOK)
 
 	if r.Method == http.MethodHead {
@@ -221,7 +231,7 @@ func (h *EntityHandler) writeComplexValueResponse(w http.ResponseWriter, r *http
 
 	switch value.Kind() {
 	case reflect.Struct:
-		structMap := structValueToMap(value)
+		structMap := structuredPropertyMap(value, prop, format.IEEE754Compatible)
 		for k, v := range structMap {
 			responseMap[k] = v
 		}
@@ -230,7 +240,7 @@ func (h *EntityHandler) writeComplexValueResponse(w http.ResponseWriter, r *http
 		for iter.Next() {
 			key := iter.Key()
 			if key.Kind() == reflect.String {
-				responseMap[key.String()] = response.EncodeEdmBinary(iter.Value().Interface())
+				responseMap[key.String()] = propertyJSONValue(iter.Value(), prop.FindComplexField(key.String()), format.IEEE754Compatible)
 			}
 		}
 	default:
@@ -243,27 +253,20 @@ func (h *EntityHandler) writeComplexValueResponse(w http.ResponseWriter, r *http
 }
 
 // writePrimitiveComplexPropertyResponse writes a primitive property (nested within a complex type)
-func (h *EntityHandler) writePrimitiveComplexPropertyResponse(w http.ResponseWriter, r *http.Request, entityPath string, contextSegments []string, value reflect.Value) {
-	metadataLevel := response.GetODataMetadataLevel(r)
-	w.Header().Set(HeaderContentType, fmt.Sprintf("application/json;odata.metadata=%s", metadataLevel))
+func (h *EntityHandler) writePrimitiveComplexPropertyResponse(w http.ResponseWriter, r *http.Request, entityPath string, contextSegments []string, value reflect.Value, prop *metadata.PropertyMetadata) {
+	format, ok := h.negotiatePropertyJSON(w, r)
+	if !ok {
+		return
+	}
+	metadataLevel := format.MetadataLevel
+	w.Header().Set(HeaderContentType, format.ContentType)
 	w.WriteHeader(http.StatusOK)
 
 	if r.Method == http.MethodHead {
 		return
 	}
 
-	var valueInterface interface{}
-	if !value.IsValid() {
-		valueInterface = nil
-	} else if value.Kind() == reflect.Ptr {
-		if value.IsNil() {
-			valueInterface = nil
-		} else {
-			valueInterface = response.EncodeEdmBinary(value.Elem().Interface())
-		}
-	} else {
-		valueInterface = response.EncodeEdmBinary(value.Interface())
-	}
+	valueInterface := propertyJSONValue(value, prop, format.IEEE754Compatible)
 
 	responseBody := map[string]interface{}{
 		"value": valueInterface,
@@ -401,6 +404,32 @@ func isComplexValue(value reflect.Value, valueType reflect.Type) bool {
 	}
 
 	return true
+}
+
+// structuredPropertyMap keeps the existing complex object shape and normalizes
+// primitive fields using their EDM metadata and negotiated numeric encoding.
+func structuredPropertyMap(value reflect.Value, prop *metadata.PropertyMetadata, ieee bool) map[string]interface{} {
+	result := structValueToMap(value)
+	for key := range result {
+		field, fieldType, _, ok := resolveStructField(value, key)
+		if !ok {
+			continue
+		}
+		child := prop.FindComplexField(key)
+		if child != nil && child.IsComplexType && !isNilPointer(field) {
+			nested := dereferenceValue(field)
+			if nested.Kind() == reflect.Struct {
+				result[key] = structuredPropertyMap(nested, child, ieee)
+				continue
+			}
+		}
+		// Metadata may be absent for untyped objects; don't treat arbitrary
+		// structs as primitive values in that case.
+		if child != nil || !isComplexValue(field, fieldType) {
+			result[key] = propertyJSONValue(field, child, ieee)
+		}
+	}
+	return result
 }
 
 // structValueToMap converts a struct to a map using JSON tag names

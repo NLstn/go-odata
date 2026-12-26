@@ -11,10 +11,11 @@ type Address struct {
 
 // Dimensions represents a complex type for product dimensions
 type Dimensions struct {
-	Length float64 `json:"Length" odata:"precision=10,scale=2"`
-	Width  float64 `json:"Width" odata:"precision=10,scale=2"`
-	Height float64 `json:"Height" odata:"precision=10,scale=2"`
-	Unit   string  `json:"Unit" odata:"maxlength=10"` // e.g., "cm", "in"
+	SampleCount *int64  `json:"SampleCount" odata:"nullable"` // Synthetic exact Int64 fixture for property reads.
+	Length      float64 `json:"Length" odata:"precision=10,scale=2"`
+	Width       float64 `json:"Width" odata:"precision=10,scale=2"`
+	Height      float64 `json:"Height" odata:"precision=10,scale=2"`
+	Unit        string  `json:"Unit" odata:"maxlength=10"` // e.g., "cm", "in"
 }
 
 // stringPtr is a helper function to create a pointer to a string

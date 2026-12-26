@@ -20,7 +20,48 @@ func serviceDocumentContentType(r *http.Request) string {
 	return negotiateDocument(r, false)
 }
 
+// PropertyJSONFormat describes the selected JSON representation for an
+// individual property. Unlike entity collections, these handlers do not emit
+// Atom; a JSON fallback in Accept may still satisfy the request.
+type PropertyJSONFormat struct {
+	ContentType       string
+	MetadataLevel     string
+	IEEE754Compatible bool
+}
+
+func NegotiatePropertyJSON(r *http.Request) PropertyJSONFormat {
+	media, params := negotiateDocumentSelection(r, false)
+	if media == "" {
+		return PropertyJSONFormat{}
+	}
+	level := params["odata.metadata"]
+	if level == "" {
+		level = params["metadata"]
+	}
+	if level == "" {
+		level = MetadataMinimal
+	}
+	level = strings.ToLower(level)
+	contentType := media + ";odata.metadata=" + level
+	ieee := strings.EqualFold(params["ieee754compatible"], "true")
+	if ieee {
+		contentType += ";IEEE754Compatible=true"
+	}
+	if _, ok := params["charset"]; ok {
+		contentType += ";charset=utf-8"
+	}
+	return PropertyJSONFormat{ContentType: contentType, MetadataLevel: level, IEEE754Compatible: ieee}
+}
+
 func negotiateDocument(r *http.Request, metadata bool) string {
+	media, params := negotiateDocumentSelection(r, metadata)
+	if _, ok := params["charset"]; ok {
+		return media + ";charset=utf-8"
+	}
+	return media
+}
+
+func negotiateDocumentSelection(r *http.Request, metadata bool) (string, map[string]string) {
 	format, _ := parseQueryNegotiation(r.URL.RawQuery)
 	defaultType := "application/json"
 	if metadata {
@@ -55,12 +96,6 @@ func negotiateDocument(r *http.Request, metadata bool) string {
 		}
 		return true
 	}
-	contentType := func(media string, params map[string]string) string {
-		if _, ok := params["charset"]; ok {
-			return media + ";charset=utf-8"
-		}
-		return media
-	}
 	if format != "" {
 		switch format {
 		case "json":
@@ -73,17 +108,17 @@ func negotiateDocument(r *http.Request, metadata bool) string {
 		media, params, err := mime.ParseMediaType(format)
 		media = normalize(media)
 		if err != nil || !supported(media) || !acceptableParams(params, false) {
-			return ""
+			return "", nil
 		}
-		return contentType(media, params)
+		return media, params
 	}
 	overrideCharset := strings.TrimSpace(charset) != ""
 	if overrideCharset && !acceptsUTF8(charset) {
-		return ""
+		return "", nil
 	}
 	accept := strings.Join(r.Header.Values("Accept"), ",")
 	if strings.TrimSpace(accept) == "" {
-		return defaultType
+		return defaultType, nil
 	}
 	type match struct {
 		quality     float64
@@ -133,7 +168,7 @@ func negotiateDocument(r *http.Request, metadata bool) string {
 		chosen = "application/json"
 	}
 	if best[chosen].quality <= 0 {
-		return ""
+		return "", nil
 	}
-	return contentType(chosen, best[chosen].params)
+	return chosen, best[chosen].params
 }

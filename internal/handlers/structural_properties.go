@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"strconv"
 	"time"
 
 	"github.com/nlstn/go-odata/internal/auth"
@@ -139,13 +140,12 @@ func (h *EntityHandler) handlePropertyFetchError(w http.ResponseWriter, r *http.
 
 // writePropertyResponse writes a property response with OData context
 func (h *EntityHandler) writePropertyResponse(w http.ResponseWriter, r *http.Request, contextPath string, prop *metadata.PropertyMetadata, fieldValue reflect.Value) {
-	// Get metadata level to determine which fields to include
-	metadataLevel := response.GetODataMetadataLevel(r)
-
-	value := response.EncodeEdmBinary(fieldValue.Interface())
-	if prop.IsStringCollection {
-		value = response.StringCollectionJSONValue(fieldValue)
+	format, ok := h.negotiatePropertyJSON(w, r)
+	if !ok {
+		return
 	}
+	metadataLevel := format.MetadataLevel
+	value := propertyJSONValue(fieldValue, prop, format.IEEE754Compatible)
 	odataResponse := map[string]interface{}{"value": value}
 
 	// Only include @odata.context for minimal and full metadata (not for none)
@@ -155,7 +155,7 @@ func (h *EntityHandler) writePropertyResponse(w http.ResponseWriter, r *http.Req
 	}
 
 	// Set Content-Type with dynamic metadata level
-	w.Header().Set(HeaderContentType, fmt.Sprintf("application/json;odata.metadata=%s", metadataLevel))
+	w.Header().Set(HeaderContentType, format.ContentType)
 	w.WriteHeader(http.StatusOK)
 
 	// For HEAD requests, don't write the body
@@ -166,6 +166,44 @@ func (h *EntityHandler) writePropertyResponse(w http.ResponseWriter, r *http.Req
 	if err := json.NewEncoder(w).Encode(odataResponse); err != nil {
 		h.logger.Error("Error writing property response", "error", err)
 	}
+}
+
+// negotiatePropertyJSON rejects an unsupported representation before writing a
+// successful status or body.
+func (h *EntityHandler) negotiatePropertyJSON(w http.ResponseWriter, r *http.Request) (response.PropertyJSONFormat, bool) {
+	format := response.NegotiatePropertyJSON(r)
+	if format.ContentType == "" {
+		if err := response.WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested format is not supported by this property."); err != nil {
+			h.logger.Error("Error writing error response", "error", err)
+		}
+		return format, false
+	}
+	return format, true
+}
+
+func propertyJSONValue(value reflect.Value, prop *metadata.PropertyMetadata, ieee bool) interface{} {
+	if prop != nil && prop.IsStringCollection {
+		return response.StringCollectionJSONValue(value)
+	}
+	value = dereferenceValue(value)
+	if !value.IsValid() {
+		return nil
+	}
+	primitive, ok := prop.EffectivePrimitiveType()
+	if !ok {
+		if inferred, err := metadata.PrimitiveTypeFromGoType(value.Type()); err == nil {
+			primitive = inferred
+		}
+	}
+	if ieee && primitive == metadata.PrimitiveTypeInt64 {
+		switch value.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			return strconv.FormatInt(value.Int(), 10)
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return strconv.FormatUint(value.Uint(), 10)
+		}
+	}
+	return response.EncodeEdmBinary(normalizeDecimalForJSON(enumFieldValue(value, prop), ieee))
 }
 
 // propertyContextPath uses canonical, unescaped key literals for 4.02

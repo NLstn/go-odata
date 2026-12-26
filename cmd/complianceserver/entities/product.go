@@ -344,6 +344,7 @@ func (p *Product) SetStreamProperty(name string, content []byte, contentType str
 // GetSampleProducts returns sample product data for seeding the database
 // Note: IDs are server-generated and should not be set in sample data
 func GetSampleProducts() []Product {
+	sampleCount := int64(9007199254740993)
 	return []Product{
 		// Special Product - used by type casting tests
 		// Kept as "Laptop" name for backward compatibility with primitive type tests
@@ -375,10 +376,11 @@ func GetSampleProducts() []Product {
 				Country:    "USA",
 			},
 			Dimensions: &Dimensions{
-				Length: 35.5,
-				Width:  25.0,
-				Height: 2.5,
-				Unit:   "cm",
+				SampleCount: &sampleCount,
+				Length:      35.5,
+				Width:       25.0,
+				Height:      2.5,
+				Unit:        "cm",
 			},
 			Location: stringPtr("POINT(-122.3321 47.6062)"),                                                   // Seattle
 			Route:    stringPtr("LINESTRING(-122.3321 47.6062, -122.4194 47.2529)"),                           // Seattle to Tacoma
