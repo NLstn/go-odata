@@ -302,7 +302,7 @@ func TestFastWriterMatchesLegacyPathExpand(t *testing.T) {
 			transformed := addNavigationLinks(data, provider, tc.expand, nil, lr, "EwEntities", tc.metadataLevel, fullMD)
 			envelope := AcquireOrderedMapWithCapacity(2)
 			if tc.metadataLevel != MetadataNone {
-				envelope.Set("@odata.context", buildContextURLWithSelect(lr, "EwEntities", nil))
+				envelope.Set("@odata.context", buildContextURLWithSelect(lr, "EwEntities", ContextProjection(lr, nil, tc.expand)))
 			}
 			envelope.Set("value", transformed)
 			var buf bytes.Buffer

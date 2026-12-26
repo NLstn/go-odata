@@ -9,6 +9,7 @@ import (
 
 	"github.com/nlstn/go-odata/internal/metadata"
 	oquery "github.com/nlstn/go-odata/internal/query"
+	"github.com/nlstn/go-odata/internal/version"
 )
 
 // Valid OData metadata levels per OData v4 specification
@@ -557,6 +558,36 @@ func buildContextURLWithSelect(r *http.Request, entitySetName string, selectedPr
 		return baseURL + "/$metadata#" + entitySetName
 	}
 	return baseURL + "/$metadata#" + entitySetName + "(" + strings.Join(selectedProps, ",") + ")"
+}
+
+// ContextProjection describes both selected properties and expanded navigation
+// properties. Protocol §10.9–10.10 distinguishes 4.0 from 4.01+ for expansions
+// without nested selection/expansion.
+func ContextProjection(r *http.Request, selected []string, expanded []oquery.ExpandOption) []string {
+	if len(expanded) == 0 {
+		return selected
+	}
+	props := append([]string(nil), selected...)
+	for _, opt := range expanded {
+		if opt.IsRef {
+			continue
+		}
+		nested := ContextProjection(r, opt.Select, opt.Expand)
+		if len(nested) == 0 && len(opt.Select) == 0 && len(opt.Expand) == 0 && version.GetVersion(r.Context()).Minor == 0 {
+			continue
+		}
+		name := opt.NavigationProperty
+		if opt.Levels != nil && (*opt.Levels > 1 || *opt.Levels == -1) {
+			name += "+"
+		}
+		props = append(props, name+"("+strings.Join(nested, ",")+")")
+	}
+	return props
+}
+
+// BuildSingletonContextURL describes a singleton without the /$entity marker.
+func BuildSingletonContextURL(r *http.Request, name string, selected []string) string {
+	return buildContextURLWithSelect(r, name, selected)
 }
 
 // BuildEntityContextURL builds an OData context URL for a single entity with optional select properties.

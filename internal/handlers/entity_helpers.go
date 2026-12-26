@@ -256,7 +256,11 @@ func (h *EntityHandler) writeEntityResponseWithETag(w http.ResponseWriter, r *ht
 
 	// Get metadata level
 	metadataLevel := response.GetODataMetadataLevel(r)
-	contextURL := response.BuildEntityContextURL(r, h.metadata.EntitySetName, selectedProps)
+	contextProps := response.ContextProjection(r, selectedProps, expandOptions)
+	contextURL := response.BuildEntityContextURL(r, h.metadata.EntitySetName, contextProps)
+	if h.metadata.SingletonName != "" {
+		contextURL = response.BuildSingletonContextURL(r, h.metadata.SingletonName, contextProps)
+	}
 
 	odataResponse := h.buildOrderedEntityResponseWithMetadata(result, contextURL, metadataLevel, r, etagValue, expandOptions)
 

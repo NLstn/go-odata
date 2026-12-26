@@ -163,7 +163,7 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 	if isRef {
 		h.writeNavigationRefResponse(w, r, entityKey, navProp, navFieldValue)
 	} else {
-		h.writeNavigationResponse(w, r, entityKey, navProp, navFieldValue)
+		h.writeNavigationResponse(w, r, entityKey, navProp, targetMetadata, navFieldValue)
 	}
 }
 
@@ -204,7 +204,7 @@ func (h *EntityHandler) handleNavigationCollectionWithQueryOptions(w http.Respon
 		WriteError(w, r, http.StatusInternalServerError, ErrMsgInternalError, "")
 		return
 	}
-	navigationPath := fmt.Sprintf("%s(%s)/%s", h.metadata.EntitySetName, entityKey, navProp.JsonName)
+	navigationPath := h.navigationContextPath(entityKey, navProp, targetMetadata)
 	var source collectionPolicyScope
 
 	h.executeCollectionQuery(w, r, &collectionExecutionContext{
@@ -521,7 +521,7 @@ func (h *EntityHandler) createNavWriteResponse(w http.ResponseWriter, r *http.Re
 		}
 
 		results = h.postgresWireTimes(results, targetMetadata)
-		if err := response.WriteODataCollectionWithSelect(w, r, navigationPath, results, totalCount, nextLink, queryOptions.Select); err != nil {
+		if err := response.WriteODataCollectionWithSelect(w, r, navigationPath, results, totalCount, nextLink, response.ContextProjection(r, queryOptions.Select, queryOptions.Expand)); err != nil {
 			h.logger.Error("Error writing navigation property collection", "error", err)
 		}
 
@@ -655,7 +655,7 @@ func (h *EntityHandler) handleNavigationCollectionItem(w http.ResponseWriter, r 
 	// A key predicate applied to a collection-valued navigation property addresses a single entity
 	// within that collection (OData v4.0 Part 2 §4.11), so the response must be a single-entity
 	// object rather than a collection wrapped in "value": [...].
-	navigationPath := fmt.Sprintf("%s(%s)/%s(%s)", h.metadata.EntitySetName, entityKey, navProp.JsonName, targetKey)
+	navigationPath := h.navigationContextPath(entityKey, navProp, targetMetadata)
 	targetEntity = h.postgresWireTimes(targetEntity, targetMetadata)
 	targetAdapter := newMetadataAdapter(targetMetadata, h.namespaceOrDefault())
 	if err := response.WriteODataEntityFromNavigationPath(w, r, navigationPath, targetMetadata.EntitySetName, targetEntity, targetAdapter, targetMetadata); err != nil {
@@ -842,28 +842,35 @@ func (h *EntityHandler) extractNavigationField(parent interface{}, navPropertyNa
 	return parentValue.FieldByName(navPropertyName)
 }
 
+// A bound navigation points at its target entity set, not at the request path
+// (Protocol §10.2–10.3). Only containment uses the containing entity path.
+func (h *EntityHandler) navigationContextPath(entityKey string, navProp *metadata.PropertyMetadata, target *metadata.EntityMetadata) string {
+	if !navProp.NavigationContainsTarget {
+		return target.EntitySetName
+	}
+	return fmt.Sprintf("%s(%s)/%s", h.metadata.EntitySetName, entityKey, navProp.JsonName)
+}
+
 // writeNavigationResponse writes the navigation property response (collection or single entity)
-func (h *EntityHandler) writeNavigationResponse(w http.ResponseWriter, r *http.Request, entityKey string, navProp *metadata.PropertyMetadata, navFieldValue reflect.Value) {
+func (h *EntityHandler) writeNavigationResponse(w http.ResponseWriter, r *http.Request, entityKey string, navProp *metadata.PropertyMetadata, targetMetadata *metadata.EntityMetadata, navFieldValue reflect.Value) {
 	if navProp.NavigationIsArray {
-		h.writeNavigationCollection(w, r, entityKey, navProp, navFieldValue)
+		h.writeNavigationCollection(w, r, entityKey, navProp, targetMetadata, navFieldValue)
 	} else {
-		h.writeSingleNavigationEntity(w, r, entityKey, navProp, navFieldValue)
+		h.writeSingleNavigationEntity(w, r, entityKey, navProp, targetMetadata, navFieldValue)
 	}
 }
 
 // writeNavigationCollection writes a collection navigation property response
-func (h *EntityHandler) writeNavigationCollection(w http.ResponseWriter, r *http.Request, entityKey string, navProp *metadata.PropertyMetadata, navFieldValue reflect.Value) {
+func (h *EntityHandler) writeNavigationCollection(w http.ResponseWriter, r *http.Request, entityKey string, navProp *metadata.PropertyMetadata, targetMetadata *metadata.EntityMetadata, navFieldValue reflect.Value) {
 	navData := h.postgresNavigationWireTimes(navFieldValue.Interface(), navProp)
-	// Build the navigation path according to OData V4 spec: EntitySet(key)/NavigationProperty
-	navigationPath := fmt.Sprintf(ODataEntityKeyFormat, h.metadata.EntitySetName, entityKey)
-	navigationPath = fmt.Sprintf("%s/%s", navigationPath, navProp.JsonName)
+	navigationPath := h.navigationContextPath(entityKey, navProp, targetMetadata)
 	if err := response.WriteODataCollection(w, r, navigationPath, navData, nil, nil); err != nil {
 		h.logger.Error("Error writing navigation property collection", "error", err)
 	}
 }
 
 // writeSingleNavigationEntity writes a single navigation property entity response
-func (h *EntityHandler) writeSingleNavigationEntity(w http.ResponseWriter, r *http.Request, entityKey string, navProp *metadata.PropertyMetadata, navFieldValue reflect.Value) {
+func (h *EntityHandler) writeSingleNavigationEntity(w http.ResponseWriter, r *http.Request, entityKey string, navProp *metadata.PropertyMetadata, targetMetadata *metadata.EntityMetadata, navFieldValue reflect.Value) {
 	navData := h.postgresNavigationWireTimes(navFieldValue.Interface(), navProp)
 	navValue := reflect.ValueOf(navData)
 
@@ -882,9 +889,7 @@ func (h *EntityHandler) writeSingleNavigationEntity(w http.ResponseWriter, r *ht
 	// Get metadata level
 	metadataLevel := response.GetODataMetadataLevel(r)
 
-	// Build the OData response with navigation path according to OData V4 spec: EntitySet(key)/NavigationProperty/$entity
-	navigationPath := fmt.Sprintf(ODataEntityKeyFormat, h.metadata.EntitySetName, entityKey)
-	navigationPath = fmt.Sprintf("%s/%s", navigationPath, navProp.JsonName)
+	navigationPath := h.navigationContextPath(entityKey, navProp, targetMetadata)
 	contextURL := response.BuildEntityContextURL(r, navigationPath, nil)
 	odataResponse := h.buildEntityResponseWithMetadata(navValue, contextURL, metadataLevel)
 

@@ -154,7 +154,7 @@ func TestIntegrationNavigationPath(t *testing.T) {
 	if !ok {
 		t.Fatal("Expected @odata.context in response")
 	}
-	expectedContext := "http://example.com/$metadata#Departments(1)/Employees"
+	expectedContext := "http://example.com/$metadata#Employees"
 	if context != expectedContext {
 		t.Errorf("Expected @odata.context to be '%s', got '%s'", expectedContext, context)
 	}
@@ -220,7 +220,7 @@ func TestIntegrationNavigationSingleEntity(t *testing.T) {
 	if !ok {
 		t.Fatal("Expected @odata.context in response")
 	}
-	expectedContext := "http://example.com/$metadata#Employees(1)/Department/$entity"
+	expectedContext := "http://example.com/$metadata#Departments/$entity"
 	if context != expectedContext {
 		t.Errorf("Expected @odata.context to be '%s', got '%s'", expectedContext, context)
 	}
