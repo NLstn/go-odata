@@ -84,7 +84,7 @@ jobs:
         echo "Started complianceserver (pid $!)"
 
     - name: Run compliance suite
-      uses: NLstn/odata-compliance-suite@c8efdbf82e6943a9bbd8f51228e491a83f842081 # Protocol media navigation regression tests
+      uses: NLstn/odata-compliance-suite@a7746e2a5588f9414e26db8147a84df34d9e9837 # Protocol raw property regression tests
       with:
         server: http://localhost:9090
         timeout: 60
@@ -100,7 +100,7 @@ jobs:
         echo "Started non-UTC PostgreSQL session (pid $!)"
 
     - name: Verify DateTimeOffset with a non-UTC PostgreSQL session
-      uses: NLstn/odata-compliance-suite@c8efdbf82e6943a9bbd8f51228e491a83f842081 # Protocol media navigation regression tests
+      uses: NLstn/odata-compliance-suite@a7746e2a5588f9414e26db8147a84df34d9e9837 # Protocol raw property regression tests
       with:
         server: http://localhost:9091
         pattern: 11.3.2_filter_date_functions

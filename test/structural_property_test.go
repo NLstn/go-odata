@@ -729,23 +729,15 @@ func TestStructuralPropertyRead_NullBinary(t *testing.T) {
 	}
 	db.Create(&product)
 
-	req := httptest.NewRequest(http.MethodGet, "/TestProductForStructuralProps(1)/image", nil)
-	w := httptest.NewRecorder()
-
-	service.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("Status = %v, want %v. Body: %s", w.Code, http.StatusOK, w.Body.String())
-	}
-
-	var response map[string]interface{}
-	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
-		t.Fatalf("Failed to decode response: %v", err)
-	}
-
-	// Null binary should be encoded as null in JSON
-	if response["value"] != nil {
-		t.Errorf("Null binary value = %v, want nil", response["value"])
+	// Protocol individual-property and raw-value reads return 204 for a
+	// single-valued null. An empty, non-null byte slice remains 200.
+	for _, path := range []string{"/TestProductForStructuralProps(1)/image", "/TestProductForStructuralProps(1)/image/$value"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		w := httptest.NewRecorder()
+		service.ServeHTTP(w, req)
+		if w.Code != http.StatusNoContent || w.Body.Len() != 0 {
+			t.Errorf("%s: status = %v, want 204 and empty body; body: %s", path, w.Code, w.Body.String())
+		}
 	}
 }
 
