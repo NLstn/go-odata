@@ -814,3 +814,22 @@ func TestStructuralPropertyValue_BinaryCustomContentType(t *testing.T) {
 		t.Errorf("Body = %v, want %v", body, pngData)
 	}
 }
+
+// Configure the annotation through the Go API; the generic reference model
+// covers the static annotation variant, not application registration.
+func TestStructuralPropertyValue_RegisteredMediaType(t *testing.T) {
+	service, db := setupStructuralPropTestService(t)
+	if err := db.Create(&TestProductForStructuralProp{ID: 1, Name: "fixture", Icon: []byte("octets")}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RegisterPropertyAnnotation("TestProductForStructuralProps", "icon", "Core.MediaType", "application/x-fixture"); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/TestProductForStructuralProps(1)/icon/$value", nil)
+	r.Header.Set("Accept", "application/x-fixture")
+	w := httptest.NewRecorder()
+	service.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/x-fixture" || w.Body.String() != "octets" {
+		t.Fatalf("status %d media %q body %q", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+	}
+}
