@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nlstn/go-odata/internal/metadata"
+	"github.com/nlstn/go-odata/internal/response"
 )
 
 // TestMetadataAcceptHeader tests that the metadata endpoint respects Accept header for XML/JSON
@@ -197,8 +198,8 @@ func TestServiceDocumentAcceptHeader(t *testing.T) {
 	}
 }
 
-// TestShouldReturnJSON tests the shouldReturnJSON function directly
-func TestShouldReturnJSON(t *testing.T) {
+// TestMetadataJSONNegotiation checks selection of JSON vs. XML metadata
+func TestMetadataJSONNegotiation(t *testing.T) {
 	tests := []struct {
 		name         string
 		acceptHeader string
@@ -230,9 +231,9 @@ func TestShouldReturnJSON(t *testing.T) {
 				req.Header.Set("Accept", tt.acceptHeader)
 			}
 
-			got := shouldReturnJSON(req)
+			got := strings.HasPrefix(response.MetadataDocumentContentType(req), "application/json")
 			if got != tt.want {
-				t.Errorf("shouldReturnJSON() = %v, want %v (Accept: %q, format: %q)",
+				t.Errorf("JSON selection = %v, want %v (Accept: %q, format: %q)",
 					got, tt.want, tt.acceptHeader, tt.formatParam)
 			}
 		})

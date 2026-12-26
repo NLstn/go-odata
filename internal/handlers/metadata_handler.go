@@ -323,9 +323,15 @@ func (h *MetadataHandler) HandleMetadata(w http.ResponseWriter, r *http.Request)
 
 // handleGetMetadata handles GET requests for metadata document
 func (h *MetadataHandler) handleGetMetadata(w http.ResponseWriter, r *http.Request) {
-	useJSON := shouldReturnJSON(r)
-
-	if useJSON {
+	contentType := response.MetadataDocumentContentType(r)
+	if contentType == "" {
+		if err := response.WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested metadata format is not supported."); err != nil {
+			h.logger.Error("Error writing metadata format error", "error", err)
+		}
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	if strings.HasPrefix(contentType, "application/json") {
 		h.handleMetadataJSON(w, r)
 	} else {
 		h.handleMetadataXML(w, r)
