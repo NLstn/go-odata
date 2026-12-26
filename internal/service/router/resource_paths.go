@@ -204,6 +204,36 @@ func (r *Router) handleAllResource(w http.ResponseWriter, req *http.Request) {
 		if value, ok := document["value"]; ok {
 			var collection []json.RawMessage
 			if json.Unmarshal(value, &collection) == nil {
+				// In the heterogeneous $all collection, each entity must identify
+				// its canonical collection (Protocol §10.19). The child collection's
+				// context also retains projection/type-cast information.
+				if response.GetODataMetadataLevel(req) != response.MetadataNone {
+					contextURL := response.BuildBaseURL(req) + "/$metadata#" + name + "/$entity"
+					var collectionContext string
+					if json.Unmarshal(document["@odata.context"], &collectionContext) == nil && collectionContext != "" {
+						contextURL = collectionContext + "/$entity"
+					}
+					for i, raw := range collection {
+						var entity map[string]json.RawMessage
+						if json.Unmarshal(raw, &entity) != nil || entity == nil {
+							continue
+						}
+						if _, present := entity["@odata.context"]; present {
+							continue
+						}
+						if _, present := entity["@context"]; present {
+							continue
+						}
+						encoded, err := json.Marshal(contextURL)
+						if err != nil {
+							continue
+						}
+						entity["@odata.context"] = encoded
+						if updated, err := json.Marshal(entity); err == nil {
+							collection[i] = updated
+						}
+					}
+				}
 				items = append(items, collection...)
 			}
 		} else if handler.IsSingleton() {

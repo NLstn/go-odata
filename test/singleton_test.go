@@ -101,7 +101,7 @@ func TestSingletonGet(t *testing.T) {
 	if !ok {
 		t.Fatal("Expected @odata.context in response")
 	}
-	expectedContext := "http://example.com/$metadata#Company/$entity"
+	expectedContext := "http://example.com/$metadata#Company"
 	if context != expectedContext {
 		t.Errorf("Expected context '%s', got '%s'", expectedContext, context)
 	}

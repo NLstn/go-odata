@@ -307,8 +307,8 @@ func TestNavigationPropertyQueryOptionsODataContext(t *testing.T) {
 		t.Fatal("Missing @odata.context in response")
 	}
 
-	expectedContextSuffix := "Products(1)/Descriptions"
-	if !contains(context, expectedContextSuffix) {
-		t.Errorf("Expected context to contain '%s', got '%s'", expectedContextSuffix, context)
+	expectedContext := "http://example.com/$metadata#ProductDescriptions"
+	if context != expectedContext {
+		t.Errorf("Expected context %q, got %q", expectedContext, context)
 	}
 }

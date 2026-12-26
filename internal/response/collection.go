@@ -131,7 +131,7 @@ func writeODataCollectionWithNavigationResponse(w http.ResponseWriter, r *http.R
 
 	contextURL := ""
 	if metadataLevel != "none" {
-		contextURL = buildContextURLWithSelect(r, entitySetName, selectedProps)
+		contextURL = buildContextURLWithSelect(r, entitySetName, ContextProjection(r, selectedProps, expandOptions))
 	}
 
 	// Fast path: when the collection is a slice of entity structs, serialize each

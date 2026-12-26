@@ -44,7 +44,7 @@ jobs:
         echo "Started complianceserver (pid $!)"
 
     - name: Run compliance suite
-      uses: NLstn/odata-compliance-suite@764b4f2429c600daa88edc0c0611c41ccfc478ce # Protocol response code regression tests
+      uses: NLstn/odata-compliance-suite@0ba9979624395229ba4695f275a6650be1095702 # Protocol context URL regression tests
       with:
         server: http://localhost:9090
         timeout: 60

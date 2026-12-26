@@ -340,8 +340,8 @@ func processStructEntityOrderedInto(entityMap *OrderedMap, entity reflect.Value,
 // collection, so the response must be a single-entity object (not a collection wrapped in
 // "value": [...]), with @odata.context ending in "/$entity".
 //
-// contextPath is the URL path segment(s) preceding "/$entity" in the resulting @odata.context (e.g.
-// "Categories(1)/Products(2)"). entitySetName, md, and fullMetadata describe the entity actually being
+// contextPath is the canonical collection fragment preceding "/$entity" in the context URL.
+// entitySetName, md, and fullMetadata describe the entity actually being
 // written, which may belong to a different entity set than the one the request path started from.
 func WriteODataEntityFromNavigationPath(w http.ResponseWriter, r *http.Request, contextPath string, entitySetName string, entity interface{}, md EntityMetadataProvider, fullMetadata *internalMetadata.EntityMetadata) error {
 	if !IsAcceptableFormat(r) {
