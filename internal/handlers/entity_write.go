@@ -205,6 +205,10 @@ func (h *EntityHandler) handlePatchEntity(w http.ResponseWriter, r *http.Request
 	}
 
 	pref := preference.ParsePrefer(r)
+	if pref.ShouldReturnContent(false) && !response.IsAcceptableCharset(r) {
+		WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested response character set is not supported. Data responses use UTF-8.")
+		return
+	}
 
 	var (
 		entity       interface{}
@@ -428,6 +432,10 @@ func (h *EntityHandler) handlePutEntity(w http.ResponseWriter, r *http.Request, 
 	}
 
 	pref := preference.ParsePrefer(r)
+	if pref.ShouldReturnContent(false) && !response.IsAcceptableCharset(r) {
+		WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested response character set is not supported. Data responses use UTF-8.")
+		return
+	}
 
 	var changeEvents []changeEvent
 
@@ -878,6 +886,10 @@ func (h *EntityHandler) handleUpdateEntityOverwrite(w http.ResponseWriter, r *ht
 	}
 
 	pref := preference.ParsePrefer(r)
+	if pref.ShouldReturnContent(false) && !response.IsAcceptableCharset(r) {
+		WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested response character set is not supported. Data responses use UTF-8.")
+		return
+	}
 
 	// Parse the request body
 	var updateData map[string]interface{}

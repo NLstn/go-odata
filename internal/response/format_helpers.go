@@ -194,10 +194,14 @@ func ieee754From(format, accept string) bool {
 // BuildJSONContentType builds the OData JSON Content-Type value from request format negotiation.
 func BuildJSONContentType(r *http.Request) string {
 	n := getNegotiation(r)
+	contentType := fmt.Sprintf("application/json;odata.metadata=%s", n.metadataLevel)
 	if n.ieee754 {
-		return fmt.Sprintf("application/json;odata.metadata=%s;IEEE754Compatible=true", n.metadataLevel)
+		contentType += ";IEEE754Compatible=true"
 	}
-	return fmt.Sprintf("application/json;odata.metadata=%s", n.metadataLevel)
+	if n.charsetRequested {
+		contentType += ";charset=utf-8"
+	}
+	return contentType
 }
 
 func metadataParameter(part string) (string, bool) {
@@ -333,10 +337,16 @@ const (
 // effective quality. RFC 9110 §12.5.1 gives the most specific matching range
 // precedence for each representation, including an explicit quality of zero.
 func preferredResponseFormat(accept string) responseFormat {
+	format, _ := preferredResponseFormatAndCharset(accept)
+	return format
+}
+
+func preferredResponseFormatAndCharset(accept string) (responseFormat, bool) {
 	type match struct {
 		quality     float64
 		specificity int
 		order       int
+		charset     bool
 	}
 	jsonMatch := match{specificity: -1}
 	atomMatch := match{specificity: -1}
@@ -373,6 +383,9 @@ func preferredResponseFormat(accept string) responseFormat {
 		candidate := match{quality: 1, specificity: specificity, order: order}
 		for _, parameter := range parts[1:] {
 			name, value, ok := strings.Cut(strings.TrimSpace(parameter), "=")
+			if ok && strings.EqualFold(strings.TrimSpace(name), "charset") {
+				candidate.charset = true
+			}
 			if ok && strings.EqualFold(strings.TrimSpace(name), "q") {
 				q, err := strconv.ParseFloat(strings.Trim(strings.TrimSpace(value), "\""), 64)
 				if err != nil || !(q >= 0 && q <= 1) {
@@ -392,12 +405,12 @@ func preferredResponseFormat(accept string) responseFormat {
 	if atomMatch.quality > 0 && (atomMatch.quality > jsonMatch.quality ||
 		atomMatch.quality == jsonMatch.quality && (atomMatch.specificity > jsonMatch.specificity ||
 			atomMatch.specificity == jsonMatch.specificity && atomMatch.order < jsonMatch.order)) {
-		return responseFormatAtom
+		return responseFormatAtom, atomMatch.charset
 	}
 	if jsonMatch.quality > 0 {
-		return responseFormatJSON
+		return responseFormatJSON, jsonMatch.charset
 	}
-	return responseFormatNone
+	return responseFormatNone, false
 }
 
 // IsAcceptableFormat checks if the requested format via Accept header or $format is supported

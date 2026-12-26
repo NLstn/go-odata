@@ -16,7 +16,7 @@ const (
 	odataDataNS     = "http://docs.oasis-open.org/odata/ns/data"
 	odataMetaNS     = "http://docs.oasis-open.org/odata/ns/metadata"
 	odataSchemeNS   = "http://docs.oasis-open.org/odata/ns/scheme"
-	atomContentType = "application/atom+xml;charset=utf-8"
+	atomContentType = "application/atom+xml"
 )
 
 // IsAtomFormat returns true if the request asks for Atom/XML format via
@@ -92,6 +92,13 @@ func (a *atomWriter) flush() error {
 	return a.enc.Flush()
 }
 
+func atomContentTypeForRequest(r *http.Request) string {
+	if getNegotiation(r).charsetRequested {
+		return atomContentType + ";charset=utf-8"
+	}
+	return atomContentType
+}
+
 // WriteAtomCollection writes an OData collection as an Atom feed.
 // keyProps are used to build per-entry self-link IDs when @odata.id is not already present.
 func WriteAtomCollection(w http.ResponseWriter, r *http.Request, entitySetName string, data interface{}, count *int64, nextLink, deltaLink *string, keyProps []PropertyMetadata) error {
@@ -100,7 +107,7 @@ func WriteAtomCollection(w http.ResponseWriter, r *http.Request, entitySetName s
 	feedURL := baseURL + "/" + entitySetName
 
 	SetODataVersionHeaderFromRequest(w, r)
-	w.Header().Set("Content-Type", atomContentType)
+	w.Header().Set("Content-Type", atomContentTypeForRequest(r))
 
 	if r.Method == http.MethodHead {
 		w.WriteHeader(http.StatusOK)
@@ -163,7 +170,7 @@ func WriteAtomEntity(w http.ResponseWriter, r *http.Request, entitySetName strin
 	if etagValue != "" {
 		w.Header().Set("ETag", etagValue)
 	}
-	w.Header().Set("Content-Type", atomContentType)
+	w.Header().Set("Content-Type", atomContentTypeForRequest(r))
 
 	if r.Method == http.MethodHead {
 		if status == 0 {

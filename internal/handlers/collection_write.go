@@ -75,6 +75,10 @@ func (h *EntityHandler) handlePostEntityWithNavigation(w http.ResponseWriter, r 
 	}
 
 	pref := preference.ParsePrefer(r)
+	if pref.ShouldReturnContent(true) && !response.IsAcceptableCharset(r) {
+		WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested response character set is not supported. Data responses use UTF-8.")
+		return
+	}
 
 	var requestData map[string]interface{}
 	decoder := json.NewDecoder(r.Body)
@@ -593,6 +597,10 @@ func (h *EntityHandler) handlePostEntityOverwrite(w http.ResponseWriter, r *http
 	}
 
 	pref := preference.ParsePrefer(r)
+	if pref.ShouldReturnContent(true) && !response.IsAcceptableCharset(r) {
+		WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested response character set is not supported. Data responses use UTF-8.")
+		return
+	}
 
 	// Parse the request body
 	var requestData map[string]interface{}
