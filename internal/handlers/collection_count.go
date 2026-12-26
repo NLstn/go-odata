@@ -96,13 +96,14 @@ func (h *EntityHandler) countEntities(ctx context.Context, queryOptions *query.Q
 }
 
 // countTransformedEntities returns the number of rows produced by a $apply pipeline
-// (honoring groupby/aggregate/filter transformations and any top-level $filter applied
-// against the transformed result), ignoring $top/$skip since a count reflects the total
+// (honoring groupby/aggregate/filter transformations and any top-level $compute
+// and $filter applied against the transformed result), ignoring $top/$skip since a count reflects the total
 // matching set rather than a single page.
 func (h *EntityHandler) countTransformedEntities(ctx context.Context, queryOptions *query.QueryOptions, baseDB *gorm.DB, meta *metadata.EntityMetadata) (int64, error) {
 	countOptions := &query.QueryOptions{
-		Apply:  queryOptions.Apply,
-		Filter: queryOptions.Filter,
+		Apply:   queryOptions.Apply,
+		Compute: queryOptions.Compute,
+		Filter:  queryOptions.Filter,
 	}
 	if containsHierarchy(countOptions.Apply) {
 		rows, err := h.executeHierarchyPipeline(baseDB.WithContext(ctx), countOptions, meta)

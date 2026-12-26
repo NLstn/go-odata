@@ -61,7 +61,7 @@ jobs:
         echo "Started complianceserver (pid $!)"
 
     - name: Run compliance suite
-      uses: NLstn/odata-compliance-suite@592fbf7ed8a310025ebf05c11bc69ef1fa84cd7e # Protocol media stream regression tests
+      uses: NLstn/odata-compliance-suite@1e3f513d93a89581701a0d5262e62259b2b3bb7c # Protocol media stream and computed count regression tests
       with:
         server: http://localhost:9090
         timeout: 60
