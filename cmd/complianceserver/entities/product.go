@@ -284,7 +284,8 @@ type Product struct {
 	ShippingTime    *DurationValue    `json:"ShippingTime,omitempty" odata:"nullable"`
 	ProcessingTime  *DurationValue    `json:"ProcessingTime,omitempty" odata:"nullable"`
 	Offset          *DurationValue    `json:"Offset,omitempty" odata:"nullable"`
-	CategoryID      *uuid.UUID        `json:"CategoryID" gorm:"type:char(36)" odata:"nullable"` // Foreign key for Category navigation property
+	AttachmentID    *uuid.UUID        `json:"AttachmentID" gorm:"type:char(36)" odata:"nullable"` // Optional media reference
+	CategoryID      *uuid.UUID        `json:"CategoryID" gorm:"type:char(36)" odata:"nullable"`   // Foreign key for Category navigation property
 	Status          ProductStatus     `json:"Status" gorm:"not null" odata:"enum=ProductStatus,flags"`
 	Version         int               `json:"Version" gorm:"default:1" odata:"etag"` // Version field used for optimistic concurrency control via ETag
 	CreatedAt       time.Time         `json:"CreatedAt" gorm:"not null" odata:"annotation:Core.Computed"`
@@ -304,6 +305,7 @@ type Product struct {
 	PhotoContentType string   `json:"-" gorm:"type:varchar(100)"` // Content type for Photo stream
 	PhotoContent     []byte   `json:"-"`                          // Photo stream content
 	// Navigation properties
+	Attachment      *MediaItem           `json:"Attachment,omitempty" gorm:"foreignKey:AttachmentID;references:ID;constraint:OnDelete:SET NULL"`
 	Category        *Category            `json:"Category,omitempty" gorm:"foreignKey:CategoryID;references:ID"`
 	Descriptions    []ProductDescription `json:"Descriptions,omitempty" gorm:"foreignKey:ProductID;references:ID;constraint:OnDelete:CASCADE"`
 	RelatedProducts []Product            `json:"RelatedProducts,omitempty" gorm:"many2many:product_relations;"`

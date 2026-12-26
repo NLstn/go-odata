@@ -33,6 +33,7 @@ type EntityHandler interface {
 	HandleStructuralProperty(http.ResponseWriter, *http.Request, string, string, bool)
 	HandleComplexTypeProperty(http.ResponseWriter, *http.Request, string, []string, bool)
 	HandleMediaEntityValue(http.ResponseWriter, *http.Request, string)
+	HandleNavigationMediaValue(http.ResponseWriter, *http.Request, string, string)
 	IsNavigationProperty(string) bool
 	IsCollectionNavigationProperty(string) bool
 	IsStreamProperty(string) bool
@@ -790,10 +791,7 @@ func (r *Router) handlePropertyRequest(w http.ResponseWriter, req *http.Request,
 
 	if handler.IsNavigationProperty(components.NavigationProperty) {
 		if components.IsValue {
-			if writeErr := response.WriteError(w, req, http.StatusBadRequest, "Invalid request",
-				"$value is not supported on navigation properties"); writeErr != nil {
-				r.logger.Error("Error writing error response", "error", writeErr)
-			}
+			handler.HandleNavigationMediaValue(w, req, keyString, components.NavigationProperty)
 			return
 		}
 		handler.HandleNavigationProperty(w, req, keyString, components.NavigationProperty, components.IsRef)
