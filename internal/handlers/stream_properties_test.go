@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"bytes"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -45,7 +44,7 @@ func setupStreamPropertyHandler(t *testing.T) (*EntityHandler, *gorm.DB) {
 	return handler, db
 }
 
-func TestHandleStreamProperty_GetStreamWithValue(t *testing.T) {
+func TestHandleStreamProperty_GetCanonicalStream(t *testing.T) {
 	handler, db := setupStreamPropertyHandler(t)
 
 	// Insert test data with binary content
@@ -59,11 +58,11 @@ func TestHandleStreamProperty_GetStreamWithValue(t *testing.T) {
 		t.Fatalf("Failed to create test data: %v", err)
 	}
 
-	// Request with $value to get binary content
-	req := httptest.NewRequest(http.MethodGet, "/StreamPropertyTestEntities(1)/Photo/$value", nil)
+	// Request canonical property URL to get binary content
+	req := httptest.NewRequest(http.MethodGet, "/StreamPropertyTestEntities(1)/Photo", nil)
 	w := httptest.NewRecorder()
 
-	handler.HandleStreamProperty(w, req, "1", "Photo", true)
+	handler.HandleStreamProperty(w, req, "1", "Photo", false)
 
 	if w.Code != http.StatusOK {
 		t.Errorf("Status = %v, want %v. Body: %s", w.Code, http.StatusOK, w.Body.String())
@@ -77,45 +76,6 @@ func TestHandleStreamProperty_GetStreamWithValue(t *testing.T) {
 	body := w.Body.Bytes()
 	if string(body) != "binary photo data" {
 		t.Errorf("body = %v, want 'binary photo data'", string(body))
-	}
-}
-
-func TestHandleStreamProperty_GetStreamMetadata(t *testing.T) {
-	handler, db := setupStreamPropertyHandler(t)
-
-	// Insert test data
-	entity := StreamPropertyTestEntity{
-		ID:               1,
-		Name:             "Test Entity",
-		PhotoContent:     []byte("binary photo data"),
-		PhotoContentType: "image/jpeg",
-	}
-	if err := db.Create(&entity).Error; err != nil {
-		t.Fatalf("Failed to create test data: %v", err)
-	}
-
-	// Request without $value to get stream metadata
-	req := httptest.NewRequest(http.MethodGet, "/StreamPropertyTestEntities(1)/Photo", nil)
-	w := httptest.NewRecorder()
-
-	handler.HandleStreamProperty(w, req, "1", "Photo", false)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("Status = %v, want %v. Body: %s", w.Code, http.StatusOK, w.Body.String())
-	}
-
-	var response map[string]interface{}
-	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
-		t.Fatalf("Failed to decode response: %v", err)
-	}
-
-	// Should contain media link info
-	if _, ok := response["@odata.mediaReadLink"]; !ok {
-		t.Error("Expected @odata.mediaReadLink in response")
-	}
-
-	if response["@odata.mediaContentType"] != "image/jpeg" {
-		t.Errorf("@odata.mediaContentType = %v, want 'image/jpeg'", response["@odata.mediaContentType"])
 	}
 }
 
@@ -133,10 +93,10 @@ func TestHandleStreamProperty_GetDefaultContentType(t *testing.T) {
 		t.Fatalf("Failed to create test data: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/StreamPropertyTestEntities(1)/Photo/$value", nil)
+	req := httptest.NewRequest(http.MethodGet, "/StreamPropertyTestEntities(1)/Photo", nil)
 	w := httptest.NewRecorder()
 
-	handler.HandleStreamProperty(w, req, "1", "Photo", true)
+	handler.HandleStreamProperty(w, req, "1", "Photo", false)
 
 	if w.Code != http.StatusOK {
 		t.Errorf("Status = %v, want %v", w.Code, http.StatusOK)
@@ -152,10 +112,10 @@ func TestHandleStreamProperty_GetDefaultContentType(t *testing.T) {
 func TestHandleStreamProperty_EntityNotFound(t *testing.T) {
 	handler, _ := setupStreamPropertyHandler(t)
 
-	req := httptest.NewRequest(http.MethodGet, "/StreamPropertyTestEntities(999)/Photo/$value", nil)
+	req := httptest.NewRequest(http.MethodGet, "/StreamPropertyTestEntities(999)/Photo", nil)
 	w := httptest.NewRecorder()
 
-	handler.HandleStreamProperty(w, req, "999", "Photo", true)
+	handler.HandleStreamProperty(w, req, "999", "Photo", false)
 
 	if w.Code != http.StatusNotFound {
 		t.Errorf("Status = %v, want %v", w.Code, http.StatusNotFound)
@@ -176,10 +136,10 @@ func TestHandleStreamProperty_PropertyNotFound(t *testing.T) {
 		t.Fatalf("Failed to create test data: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/StreamPropertyTestEntities(1)/NonExistent/$value", nil)
+	req := httptest.NewRequest(http.MethodGet, "/StreamPropertyTestEntities(1)/NonExistent", nil)
 	w := httptest.NewRecorder()
 
-	handler.HandleStreamProperty(w, req, "1", "NonExistent", true)
+	handler.HandleStreamProperty(w, req, "1", "NonExistent", false)
 
 	if w.Code != http.StatusNotFound {
 		t.Errorf("Status = %v, want %v", w.Code, http.StatusNotFound)
@@ -200,10 +160,10 @@ func TestHandleStreamProperty_Head(t *testing.T) {
 		t.Fatalf("Failed to create test data: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodHead, "/StreamPropertyTestEntities(1)/Photo/$value", nil)
+	req := httptest.NewRequest(http.MethodHead, "/StreamPropertyTestEntities(1)/Photo", nil)
 	w := httptest.NewRecorder()
 
-	handler.HandleStreamProperty(w, req, "1", "Photo", true)
+	handler.HandleStreamProperty(w, req, "1", "Photo", false)
 
 	if w.Code != http.StatusOK {
 		t.Errorf("Status = %v, want %v", w.Code, http.StatusOK)
@@ -217,51 +177,11 @@ func TestHandleStreamProperty_Head(t *testing.T) {
 
 func TestHandleStreamProperty_Options(t *testing.T) {
 	handler, _ := setupStreamPropertyHandler(t)
-
-	t.Run("Options with $value", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodOptions, "/StreamPropertyTestEntities(1)/Photo/$value", nil)
-		w := httptest.NewRecorder()
-
-		handler.HandleStreamProperty(w, req, "1", "Photo", true)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("Status = %v, want %v", w.Code, http.StatusOK)
-		}
-
-		allowHeader := w.Header().Get("Allow")
-		if allowHeader != "GET, HEAD, PUT, OPTIONS" {
-			t.Errorf("Allow header = %v, want 'GET, HEAD, PUT, OPTIONS'", allowHeader)
-		}
-	})
-
-	t.Run("Options without $value", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodOptions, "/StreamPropertyTestEntities(1)/Photo", nil)
-		w := httptest.NewRecorder()
-
-		handler.HandleStreamProperty(w, req, "1", "Photo", false)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("Status = %v, want %v", w.Code, http.StatusOK)
-		}
-
-		allowHeader := w.Header().Get("Allow")
-		if allowHeader != "GET, HEAD, OPTIONS" {
-			t.Errorf("Allow header = %v, want 'GET, HEAD, OPTIONS'", allowHeader)
-		}
-	})
-}
-
-func TestHandleStreamProperty_PutWithoutValue(t *testing.T) {
-	handler, _ := setupStreamPropertyHandler(t)
-
-	// PUT without /$value should fail
-	req := httptest.NewRequest(http.MethodPut, "/StreamPropertyTestEntities(1)/Photo", bytes.NewReader([]byte("data")))
+	req := httptest.NewRequest(http.MethodOptions, "/StreamPropertyTestEntities(1)/Photo", nil)
 	w := httptest.NewRecorder()
-
 	handler.HandleStreamProperty(w, req, "1", "Photo", false)
-
-	if w.Code != http.StatusMethodNotAllowed {
-		t.Errorf("Status = %v, want %v", w.Code, http.StatusMethodNotAllowed)
+	if w.Code != http.StatusOK || w.Header().Get("Allow") != "GET, HEAD, PUT, OPTIONS" {
+		t.Fatalf("invalid OPTIONS response: %d %v", w.Code, w.Header())
 	}
 }
 
@@ -272,10 +192,10 @@ func TestHandleStreamProperty_MethodNotAllowed(t *testing.T) {
 
 	for _, method := range methods {
 		t.Run(method, func(t *testing.T) {
-			req := httptest.NewRequest(method, "/StreamPropertyTestEntities(1)/Photo/$value", nil)
+			req := httptest.NewRequest(method, "/StreamPropertyTestEntities(1)/Photo", nil)
 			w := httptest.NewRecorder()
 
-			handler.HandleStreamProperty(w, req, "1", "Photo", true)
+			handler.HandleStreamProperty(w, req, "1", "Photo", false)
 
 			if w.Code != http.StatusMethodNotAllowed {
 				t.Errorf("Status = %v, want %v", w.Code, http.StatusMethodNotAllowed)
@@ -299,11 +219,11 @@ func TestHandleStreamProperty_Put(t *testing.T) {
 
 	// Upload new photo content
 	newContent := []byte("new photo binary data")
-	req := httptest.NewRequest(http.MethodPut, "/StreamPropertyTestEntities(1)/Photo/$value", bytes.NewReader(newContent))
+	req := httptest.NewRequest(http.MethodPut, "/StreamPropertyTestEntities(1)/Photo", bytes.NewReader(newContent))
 	req.Header.Set("Content-Type", "image/png")
 	w := httptest.NewRecorder()
 
-	handler.HandleStreamProperty(w, req, "1", "Photo", true)
+	handler.HandleStreamProperty(w, req, "1", "Photo", false)
 
 	if w.Code != http.StatusNoContent {
 		t.Errorf("Status = %v, want %v. Body: %s", w.Code, http.StatusNoContent, w.Body.String())
@@ -319,6 +239,9 @@ func TestHandleStreamProperty_Put(t *testing.T) {
 		t.Errorf("PhotoContent = %v, want %v", string(updated.PhotoContent), string(newContent))
 	}
 
+	if updated.Name != "Test Entity" {
+		t.Errorf("unrelated entity name changed: %q", updated.Name)
+	}
 	if updated.PhotoContentType != "image/png" {
 		t.Errorf("PhotoContentType = %v, want 'image/png'", updated.PhotoContentType)
 	}
@@ -339,10 +262,10 @@ func TestHandleStreamProperty_PutDefaultContentType(t *testing.T) {
 
 	// Upload without Content-Type header
 	newContent := []byte("binary data")
-	req := httptest.NewRequest(http.MethodPut, "/StreamPropertyTestEntities(1)/Photo/$value", bytes.NewReader(newContent))
+	req := httptest.NewRequest(http.MethodPut, "/StreamPropertyTestEntities(1)/Photo", bytes.NewReader(newContent))
 	w := httptest.NewRecorder()
 
-	handler.HandleStreamProperty(w, req, "1", "Photo", true)
+	handler.HandleStreamProperty(w, req, "1", "Photo", false)
 
 	if w.Code != http.StatusNoContent {
 		t.Errorf("Status = %v, want %v", w.Code, http.StatusNoContent)
@@ -363,10 +286,10 @@ func TestHandleStreamProperty_PutDefaultContentType(t *testing.T) {
 func TestHandleStreamProperty_PutNonExistentEntity(t *testing.T) {
 	handler, _ := setupStreamPropertyHandler(t)
 
-	req := httptest.NewRequest(http.MethodPut, "/StreamPropertyTestEntities(999)/Photo/$value", bytes.NewReader([]byte("data")))
+	req := httptest.NewRequest(http.MethodPut, "/StreamPropertyTestEntities(999)/Photo", bytes.NewReader([]byte("data")))
 	w := httptest.NewRecorder()
 
-	handler.HandleStreamProperty(w, req, "999", "Photo", true)
+	handler.HandleStreamProperty(w, req, "999", "Photo", false)
 
 	if w.Code != http.StatusNotFound {
 		t.Errorf("Status = %v, want %v", w.Code, http.StatusNotFound)
