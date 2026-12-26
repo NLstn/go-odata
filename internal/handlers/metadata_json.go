@@ -26,7 +26,7 @@ func (h *MetadataHandler) handleMetadataJSON(w http.ResponseWriter, r *http.Requ
 			h.cacheSizeJSON.Add(-1)
 			h.logger.Warn("Invalid cache entry, rebuilding", "version", versionKey)
 		} else {
-			w.Header().Set("Content-Type", "application/json")
+
 			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(cachedBytes)))
 
 			if r.Method == http.MethodHead {
@@ -65,7 +65,7 @@ func (h *MetadataHandler) handleMetadataJSON(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
+
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(cachedBytes)))
 
 	if r.Method == http.MethodHead {

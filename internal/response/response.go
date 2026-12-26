@@ -188,7 +188,8 @@ func BuildServiceDocumentValueJSON(entitySets []string, singletons []string) ([]
 // @odata.context — which embeds the request base URL — is assembled per request,
 // avoiding a full re-marshal of the entity/singleton list on every call.
 func WriteServiceDocumentValue(w http.ResponseWriter, r *http.Request, valueJSON []byte) error {
-	if !IsAcceptableFormat(r) {
+	contentType := serviceDocumentContentType(r)
+	if contentType == "" {
 		return WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable",
 			"The requested format is not supported. Only application/json is supported for service documents.")
 	}
@@ -215,7 +216,7 @@ func WriteServiceDocumentValue(w http.ResponseWriter, r *http.Request, valueJSON
 	body := buf.Bytes()
 
 	metadataLevel := GetODataMetadataLevel(r)
-	w.Header().Set("Content-Type", "application/json;odata.metadata="+metadataLevel)
+	w.Header().Set("Content-Type", contentType+";odata.metadata="+metadataLevel)
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 
 	if r.Method == http.MethodHead {

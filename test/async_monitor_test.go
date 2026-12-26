@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"sync"
+
+	odata "github.com/nlstn/go-odata"
 	"testing"
 	"time"
 )
@@ -65,41 +68,51 @@ func TestAsyncMonitorGetMatchesSynchronousResponse(t *testing.T) {
 }
 
 func TestAsyncMonitorInProgressResponseHasLocationHeader(t *testing.T) {
-	service, db := setupPreferTestService(t)
+	service, _ := setupPreferTestService(t)
+	// Keep the worker active until the monitor is polled. A fast collection
+	// query could otherwise finish before the first poll, legitimately returning 200.
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	if err := service.RegisterFunction(odata.FunctionDefinition{
+		Name: "PendingMonitorResult", ReturnType: reflect.TypeOf(""),
+		Handler: func(_ http.ResponseWriter, _ *http.Request, _ interface{}, _ map[string]interface{}) (interface{}, error) {
+			close(started)
+			<-release
+			return "finished", nil
+		},
+	}); err != nil {
+		t.Fatalf("register function: %v", err)
+	}
 	enableAsyncProcessing(t, service, 2*time.Second)
-
-	existing := []PreferTestProduct{
-		{Name: "Pending One", Price: 10},
-		{Name: "Pending Two", Price: 20},
-	}
-	if err := db.Create(&existing).Error; err != nil {
-		t.Fatalf("failed to seed products: %v", err)
-	}
-
-	asyncReq := httptest.NewRequest(http.MethodGet, "/PreferTestProducts?$orderby=Name", nil)
+	asyncReq := httptest.NewRequest(http.MethodGet, "/PendingMonitorResult()", nil)
 	asyncReq.Header.Set("Prefer", "respond-async")
 	asyncRec := httptest.NewRecorder()
 	service.ServeHTTP(asyncRec, asyncReq)
-
 	if asyncRec.Code != http.StatusAccepted {
 		t.Fatalf("expected async acknowledgement, got %d", asyncRec.Code)
 	}
-
 	location := asyncRec.Header().Get("Location")
 	if location == "" {
 		t.Fatal("missing monitor Location header")
 	}
-
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("async worker did not enter function")
+	}
 	pollRec := issueMonitorRequest(t, service, http.MethodGet, location)
 	if pollRec.Code != http.StatusAccepted {
 		t.Fatalf("expected job still in progress (202), got %d", pollRec.Code)
 	}
-
 	if got := pollRec.Header().Get("Location"); got == "" {
 		t.Fatal("in-progress 202 response from status monitor missing Location header (OData §13.1)")
 	}
-
-	waitForMonitorCompletion(t, service, location)
+	unblock()
+	if completed := waitForMonitorCompletion(t, service, location); completed.Code != http.StatusOK {
+		t.Fatalf("completed monitor status %d, want 200", completed.Code)
+	}
 }
 
 func TestAsyncMonitorDeleteRemovesCompletedJob(t *testing.T) {
