@@ -22,14 +22,13 @@ const negotiationContextKey ContextKey = "odata.negotiation"
 // re-parsing the raw query string (two url.Values allocations plus percent
 // decoding) on each of the four to eight negotiation helper calls per request.
 type negotiation struct {
-	metadataLevel     string
-	isAtom            bool
-	acceptable        bool
-	ieee754           bool
-	hasIndex          bool
-	charsetRequested  bool
-	charsetAcceptable bool
-	metadataErr       error
+	metadataLevel    string
+	isAtom           bool
+	acceptable       bool
+	ieee754          bool
+	hasIndex         bool
+	charsetRequested bool
+	metadataErr      error
 }
 
 // computeNegotiation performs all format/Accept parsing for a request exactly
@@ -65,14 +64,13 @@ func computeNegotiation(r *http.Request) *negotiation {
 	}
 
 	n := &negotiation{
-		metadataLevel:     metadataLevelFrom(format, accept),
-		isAtom:            isAtomFrom(format, accept),
-		acceptable:        acceptableCharset && isAcceptableFrom(format, accept),
-		charsetRequested:  charsetRequested,
-		charsetAcceptable: acceptableCharset,
-		ieee754:           ieee754From(format, accept),
-		hasIndex:          hasIndex,
-		metadataErr:       validateMetadataFrom(format, accept),
+		metadataLevel:    metadataLevelFrom(format, accept),
+		isAtom:           isAtomFrom(format, accept),
+		acceptable:       acceptableCharset && isAcceptableFrom(format, accept),
+		charsetRequested: charsetRequested,
+		ieee754:          ieee754From(format, accept),
+		hasIndex:         hasIndex,
+		metadataErr:      validateMetadataFrom(format, accept),
 	}
 	return n
 }
@@ -130,12 +128,6 @@ func replaceAcceptCharset(accept string) string {
 		ranges[i] = strings.Join(parts, ";")
 	}
 	return strings.Join(ranges, ",")
-}
-
-// IsAcceptableCharset reports whether the request can accept the UTF-8 data
-// representation. Write paths call this before mutations that return content.
-func IsAcceptableCharset(r *http.Request) bool {
-	return getNegotiation(r).charsetAcceptable
 }
 
 // parseQueryNegotiation parses the raw query string once and reports the $format
