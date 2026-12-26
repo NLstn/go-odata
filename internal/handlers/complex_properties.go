@@ -195,7 +195,7 @@ func (h *EntityHandler) writeResolvedComplexValue(w http.ResponseWriter, r *http
 	resolvedValue := dereferenceValue(value)
 
 	if isValue {
-		h.writeRawPrimitiveValue(w, r, resolvedValue)
+		h.writeRawPropertyValue(w, r, nil, resolvedValue)
 		return
 	}
 
@@ -276,36 +276,6 @@ func (h *EntityHandler) writePrimitiveComplexPropertyResponse(w http.ResponseWri
 
 	if err := json.NewEncoder(w).Encode(responseBody); err != nil {
 		h.logger.Error("Error writing complex primitive property response", "error", err)
-	}
-}
-
-// writeRawPrimitiveValue writes a primitive value in raw form for $value requests
-func (h *EntityHandler) writeRawPrimitiveValue(w http.ResponseWriter, r *http.Request, value reflect.Value) {
-	if !value.IsValid() {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-
-	switch value.Kind() {
-	case reflect.String:
-		w.Header().Set(HeaderContentType, ContentTypePlainText)
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-		reflect.Float32, reflect.Float64,
-		reflect.Bool:
-		w.Header().Set(HeaderContentType, ContentTypePlainText)
-	default:
-		w.Header().Set(HeaderContentType, "application/octet-stream")
-	}
-
-	w.WriteHeader(http.StatusOK)
-
-	if r.Method == http.MethodHead {
-		return
-	}
-
-	if _, err := fmt.Fprintf(w, "%v", value.Interface()); err != nil {
-		h.logger.Error("Error writing raw primitive value", "error", err)
 	}
 }
 

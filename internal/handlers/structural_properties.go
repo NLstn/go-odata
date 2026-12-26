@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"time"
 
 	"github.com/nlstn/go-odata/internal/auth"
 	"github.com/nlstn/go-odata/internal/metadata"
@@ -53,7 +54,7 @@ func (h *EntityHandler) handleGetStructuralProperty(w http.ResponseWriter, r *ht
 
 	// Single-valued nullable properties are represented by 204, including
 	// raw $value and HEAD. Do not treat nil collection slices as null.
-	if (fieldValue.Kind() == reflect.Ptr || fieldValue.Kind() == reflect.Interface) && fieldValue.IsNil() {
+	if ((fieldValue.Kind() == reflect.Ptr || fieldValue.Kind() == reflect.Interface) && fieldValue.IsNil()) || isNullBinary(prop, fieldValue) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -181,68 +182,59 @@ func (h *EntityHandler) propertyContextPath(r *http.Request, entityKey string, e
 	return fmt.Sprintf("%s(%s)", h.metadata.EntitySetName, entityKey)
 }
 
+// A nil Edm.Binary is a single-valued null, unlike a nil collection.
+func isNullBinary(prop *metadata.PropertyMetadata, value reflect.Value) bool {
+	value = dereferenceValue(value)
+	if !value.IsValid() || value.Kind() != reflect.Slice || !value.IsNil() || value.Type().Elem().Kind() != reflect.Uint8 {
+		return false
+	}
+	if prop == nil {
+		return value.Type() != metadata.JSONRawMessageType
+	}
+	primitive, ok := prop.EffectivePrimitiveType()
+	return ok && primitive == metadata.PrimitiveTypeBinary
+}
+
 // writeRawPropertyValue writes a property value in raw format for /$value requests
 func (h *EntityHandler) writeRawPropertyValue(w http.ResponseWriter, r *http.Request, prop *metadata.PropertyMetadata, fieldValue reflect.Value) {
 	// Nullable non-null pointers contain the primitive value; formatting the
 	// pointer directly would return its address rather than its value.
 	fieldValue = dereferenceValue(fieldValue)
-	if !fieldValue.IsValid() {
+	if !fieldValue.IsValid() || isNullBinary(prop, fieldValue) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	// Set appropriate content type based on the value type
-	valueInterface := fieldValue.Interface()
-
-	// Check for binary data ([]byte) first
+	// Raw non-binary primitive values use text/plain. A time.Time must use
+	// the DateTimeOffset lexical representation, not Go's diagnostic String().
+	contentType := ContentTypePlainText
+	var content []byte
 	if fieldValue.Kind() == reflect.Slice && fieldValue.Type().Elem().Kind() == reflect.Uint8 {
-		// Binary data - set appropriate content type and write raw bytes
-		// Use custom content type if specified, otherwise default to application/octet-stream
-		contentType := "application/octet-stream"
-		if prop.ContentType != "" {
+		contentType = "application/octet-stream"
+		if prop != nil && prop.ContentType != "" {
 			contentType = prop.ContentType
 		}
-		w.Header().Set(HeaderContentType, contentType)
-		w.WriteHeader(http.StatusOK)
+		content = fieldValue.Bytes()
+	} else if t, ok := fieldValue.Interface().(time.Time); ok {
+		content = []byte(t.Format(time.RFC3339Nano))
+	} else {
+		content = []byte(fmt.Sprint(fieldValue.Interface()))
+	}
 
-		// For HEAD requests, don't write the body
-		if r.Method == http.MethodHead {
-			return
-		}
-
-		// Write raw binary data
-		if byteData, ok := valueInterface.([]byte); ok {
-			if _, err := w.Write(byteData); err != nil {
-				h.logger.Error("Error writing binary value", "error", err)
-			}
+	// The bytes are already encoded; accept only the available representation.
+	// This also applies $format precedence, exact q=0 exclusions and charset
+	// negotiation consistently with raw media streams.
+	if !response.IsMediaStreamAcceptable(r, contentType) {
+		if err := response.WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested format is not supported by this property."); err != nil {
+			h.logger.Error("Error writing error response", "error", err)
 		}
 		return
 	}
-
-	// Determine content type based on the property type
-	switch fieldValue.Kind() {
-	case reflect.String:
-		w.Header().Set(HeaderContentType, ContentTypePlainText)
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-		reflect.Float32, reflect.Float64:
-		w.Header().Set(HeaderContentType, ContentTypePlainText)
-	case reflect.Bool:
-		w.Header().Set(HeaderContentType, ContentTypePlainText)
-	default:
-		// For other types, use application/octet-stream
-		w.Header().Set(HeaderContentType, "application/octet-stream")
-	}
-
+	w.Header().Set(HeaderContentType, contentType)
 	w.WriteHeader(http.StatusOK)
-
-	// For HEAD requests, don't write the body
-	if r.Method == http.MethodHead {
-		return
-	}
-
-	// Write the raw value
-	if _, err := fmt.Fprintf(w, "%v", valueInterface); err != nil {
-		h.logger.Error("Error writing raw value", "error", err)
+	if r.Method != http.MethodHead {
+		if _, err := w.Write(content); err != nil {
+			h.logger.Error("Error writing raw property value", "error", err)
+		}
 	}
 }
 
