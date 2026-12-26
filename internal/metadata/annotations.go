@@ -208,6 +208,8 @@ const (
 	CoreComputed = "Org.OData.Core.V1.Computed"
 	// CoreImmutable indicates that the property value cannot be changed after creation
 	CoreImmutable = "Org.OData.Core.V1.Immutable"
+	// CoreMediaType declares the media type of a binary value.
+	CoreMediaType = "Org.OData.Core.V1.MediaType"
 	// CoreDescription provides a human-readable description
 	CoreDescription = "Org.OData.Core.V1.Description"
 	// CoreLongDescription provides a detailed human-readable description

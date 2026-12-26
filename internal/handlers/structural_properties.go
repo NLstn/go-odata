@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -44,6 +45,11 @@ func (h *EntityHandler) handleGetStructuralProperty(w http.ResponseWriter, r *ht
 	prop := h.findStructuralProperty(propertyName)
 	if prop == nil {
 		h.writePropertyNotFoundError(w, r, propertyName)
+		return
+	}
+
+	if isValue && prop.IsStringCollection {
+		WriteError(w, r, http.StatusBadRequest, "Invalid request", "$value is not supported on collection-valued properties")
 		return
 	}
 
@@ -235,6 +241,11 @@ func isNullBinary(prop *metadata.PropertyMetadata, value reflect.Value) bool {
 
 // writeRawPropertyValue writes a property value in raw format for /$value requests
 func (h *EntityHandler) writeRawPropertyValue(w http.ResponseWriter, r *http.Request, prop *metadata.PropertyMetadata, fieldValue reflect.Value) {
+	// A collection is not a single primitive value, even if it is empty.
+	if prop != nil && prop.IsStringCollection {
+		WriteError(w, r, http.StatusBadRequest, "Invalid request", "$value is not supported on collection-valued properties")
+		return
+	}
 	// Nullable non-null pointers contain the primitive value; formatting the
 	// pointer directly would return its address rather than its value.
 	fieldValue = dereferenceValue(fieldValue)
@@ -247,15 +258,12 @@ func (h *EntityHandler) writeRawPropertyValue(w http.ResponseWriter, r *http.Req
 	contentType := ContentTypePlainText
 	var content []byte
 	if fieldValue.Kind() == reflect.Slice && fieldValue.Type().Elem().Kind() == reflect.Uint8 {
-		contentType = "application/octet-stream"
-		if prop != nil && prop.ContentType != "" {
-			contentType = prop.ContentType
-		}
+		contentType = binaryRawContentType(prop)
 		content = fieldValue.Bytes()
 	} else if t, ok := fieldValue.Interface().(time.Time); ok {
 		content = []byte(t.Format(time.RFC3339Nano))
 	} else {
-		content = []byte(fmt.Sprint(fieldValue.Interface()))
+		content = []byte(rawPrimitiveText(fieldValue, prop))
 	}
 
 	// The bytes are already encoded; accept only the available representation.
@@ -274,6 +282,44 @@ func (h *EntityHandler) writeRawPropertyValue(w http.ResponseWriter, r *http.Req
 			h.logger.Error("Error writing raw property value", "error", err)
 		}
 	}
+}
+
+// A constant Core.MediaType annotation is the protocol's declared default
+// for Edm.Binary. Keep the existing contenttype struct tag as a fallback.
+func binaryRawContentType(prop *metadata.PropertyMetadata) string {
+	if prop != nil {
+		for _, ann := range prop.Annotations.GetByTerm(metadata.CoreMediaType) {
+			if value, ok := ann.Value.(string); ok && value != "" && ann.Qualifier == "" {
+				return value
+			}
+		}
+		if prop.ContentType != "" {
+			return prop.ContentType
+		}
+	}
+	return "application/octet-stream"
+}
+
+func rawPrimitiveText(value reflect.Value, prop *metadata.PropertyMetadata) string {
+	edmType, ok := prop.EffectivePrimitiveType()
+	if !ok {
+		inferred, err := metadata.PrimitiveTypeFromGoType(value.Type())
+		if err == nil {
+			edmType = inferred
+		}
+	}
+	if (edmType == metadata.PrimitiveTypeSingle || edmType == metadata.PrimitiveTypeDouble) &&
+		(value.Kind() == reflect.Float32 || value.Kind() == reflect.Float64) {
+		switch number := value.Float(); {
+		case math.IsInf(number, 1):
+			return "INF"
+		case math.IsInf(number, -1):
+			return "-INF"
+		case math.IsNaN(number):
+			return "NaN"
+		}
+	}
+	return fmt.Sprint(value.Interface())
 }
 
 // applyStructuralPropertySelect applies SELECT clause to fetch only the structural property and key columns

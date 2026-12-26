@@ -61,7 +61,7 @@ jobs:
         echo "Started complianceserver (pid $!)"
 
     - name: Run compliance suite
-      uses: NLstn/odata-compliance-suite@7747078993252b8f5452cd6327eec736813ecbba # Named stream property regression tests
+      uses: NLstn/odata-compliance-suite@d77927e7ba7ec4abfefe9397445137484f123807 # Primitive raw value regression tests
       with:
         server: http://localhost:9090
         timeout: 60
