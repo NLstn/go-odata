@@ -104,6 +104,14 @@ func (h *EntityHandler) handleGetMediaEntityValue(w http.ResponseWriter, r *http
 		contentType = "application/octet-stream"
 	}
 
+	// Match the available raw representation, not the structured entity format.
+	if !response.IsMediaStreamAcceptable(r, contentType) {
+		if err := response.WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested format is not supported by this media stream."); err != nil {
+			h.logger.Error("Error writing error response", "error", err)
+		}
+		return
+	}
+
 	// Write binary response
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)

@@ -78,11 +78,16 @@ func computeNegotiation(r *http.Request) *negotiation {
 // acceptsUTF8 applies RFC 7231's charset quality rule. An explicit UTF-8
 // entry takes precedence over a wildcard, including an explicit q=0.
 func acceptsUTF8(header string) bool {
+	return acceptsCharset(header, "utf-8")
+}
+
+func acceptsCharset(header, actual string) bool {
+	actual = strings.ToLower(actual)
 	exact, wildcard := -1.0, -1.0
 	for _, entry := range strings.Split(header, ",") {
 		parts := strings.Split(entry, ";")
 		charset := strings.ToLower(strings.TrimSpace(parts[0]))
-		if charset != "utf-8" && charset != "*" {
+		if charset != actual && charset != "*" {
 			continue
 		}
 		quality := 1.0
@@ -97,7 +102,7 @@ func acceptsUTF8(header string) bool {
 				}
 			}
 		}
-		if charset == "utf-8" && quality > exact {
+		if charset == actual && quality > exact {
 			exact = quality
 		} else if charset == "*" && quality > wildcard {
 			wildcard = quality
