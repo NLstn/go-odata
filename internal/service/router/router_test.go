@@ -91,6 +91,10 @@ func (h *stubEntityHandler) HandleNavigationProperty(_ http.ResponseWriter, _ *h
 	h.record("navigation:" + key + ":" + prop + ":" + boolToString(isRef))
 }
 
+func (h *stubEntityHandler) HandleNavigationMediaValue(_ http.ResponseWriter, _ *http.Request, key, prop string) {
+	h.record("navmedia:" + key + ":" + prop)
+}
+
 func (h *stubEntityHandler) HandleStreamProperty(_ http.ResponseWriter, _ *http.Request, key, prop string, isValue bool) {
 	h.record("stream:" + key + ":" + prop + ":" + boolToString(isValue))
 }

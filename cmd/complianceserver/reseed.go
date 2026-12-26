@@ -40,7 +40,7 @@ func seedDatabase(db *gorm.DB) error {
 	_ = db.Migrator().DropTable("product_relations")
 
 	// Drop all entity tables in reverse dependency order
-	// ProductDescription -> Product -> Category (and CompanyInfo, MediaItem independently)
+	// ProductDescription -> Product -> Category / MediaItem (CompanyInfo independently)
 	// Intentionally ignoring errors if tables don't exist (first-time setup)
 	//nolint:errcheck
 	_ = db.Migrator().DropTable(&entities.ProductDescription{})
@@ -98,6 +98,16 @@ func seedDatabase(db *gorm.DB) error {
 		return fmt.Errorf("failed to seed categories: %w", err)
 	}
 
+	// Seed media items
+	sampleMediaItems := getSampleMediaItems()
+	// Generate UUIDs for media items
+	for i := range sampleMediaItems {
+		sampleMediaItems[i].ID = uuid.New()
+	}
+	if err := db.Create(&sampleMediaItems).Error; err != nil {
+		return fmt.Errorf("failed to seed media items: %w", err)
+	}
+
 	// Seed products and set up relationships with categories
 	sampleProducts := entities.GetSampleProducts()
 	// Generate UUIDs for products and assign category IDs
@@ -109,6 +119,9 @@ func seedDatabase(db *gorm.DB) error {
 	}
 	if len(sampleCategories) >= 3 && len(sampleProducts) >= 7 {
 		sampleProducts[0].CategoryID = &sampleCategories[0].ID // Laptop -> Electronics
+		if len(sampleMediaItems) > 0 {
+			sampleProducts[0].AttachmentID = &sampleMediaItems[0].ID
+		} // Laptop -> Sample Image
 		sampleProducts[1].CategoryID = &sampleCategories[0].ID // Wireless Mouse -> Electronics
 		sampleProducts[2].CategoryID = &sampleCategories[1].ID // Coffee Mug -> Kitchen
 		sampleProducts[3].CategoryID = &sampleCategories[2].ID // Office Chair -> Furniture
@@ -147,16 +160,6 @@ func seedDatabase(db *gorm.DB) error {
 	companyInfo.ID = uuid.New()
 	if err := db.Create(&companyInfo).Error; err != nil {
 		return fmt.Errorf("failed to seed company info: %w", err)
-	}
-
-	// Seed media items
-	sampleMediaItems := getSampleMediaItems()
-	// Generate UUIDs for media items
-	for i := range sampleMediaItems {
-		sampleMediaItems[i].ID = uuid.New()
-	}
-	if err := db.Create(&sampleMediaItems).Error; err != nil {
-		return fmt.Errorf("failed to seed media items: %w", err)
 	}
 
 	// Seed read-only items

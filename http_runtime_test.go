@@ -88,6 +88,11 @@ func (h *mockEntityHandler) HandleNavigationProperty(w http.ResponseWriter, r *h
 	w.WriteHeader(http.StatusOK)
 }
 
+func (h *mockEntityHandler) HandleNavigationMediaValue(w http.ResponseWriter, r *http.Request, _, _ string) {
+	h.record(r)
+	w.WriteHeader(http.StatusOK)
+}
+
 func (h *mockEntityHandler) HandleStreamProperty(w http.ResponseWriter, r *http.Request, _, _ string, _ bool) {
 	h.record(r)
 	w.WriteHeader(http.StatusOK)

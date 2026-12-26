@@ -81,6 +81,11 @@ func (h *EntityHandler) handleGetMediaEntityValue(w http.ResponseWriter, r *http
 		return
 	}
 
+	h.writeMediaEntityStream(w, r, entity)
+}
+
+// writeMediaEntityStream writes a resolved, authorized media entity's actual bytes.
+func (h *EntityHandler) writeMediaEntityStream(w http.ResponseWriter, r *http.Request, entity interface{}) {
 	// Get media content using GetMediaContent method
 	var content []byte
 	var contentType string

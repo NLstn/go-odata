@@ -701,10 +701,7 @@ func (h *BatchHandler) executeRequestInTransaction(req *batchRequest, tx *gorm.D
 
 		if handler.IsNavigationProperty(property) {
 			if components.IsValue {
-				if err := response.WriteError(w, r, http.StatusBadRequest, "Invalid request",
-					"$value is not supported on navigation properties"); err != nil {
-					h.logger.Error("Error writing error response", "error", err)
-				}
+				handler.HandleNavigationMediaValue(w, r, key, property)
 				return
 			}
 			handler.HandleNavigationProperty(w, r, key, property, components.IsRef)
