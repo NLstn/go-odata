@@ -75,8 +75,8 @@ func (h *EntityHandler) handlePostEntityWithNavigation(w http.ResponseWriter, r 
 	}
 
 	pref := preference.ParsePrefer(r)
-	if pref.ShouldReturnContent(true) && !response.IsAcceptableCharset(r) {
-		WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested response character set is not supported. Data responses use UTF-8.")
+	if pref.ShouldReturnContent(true) && !response.IsAcceptableFormat(r) {
+		WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested format is not supported. Only application/json and application/atom+xml are supported for data responses.")
 		return
 	}
 
@@ -221,12 +221,17 @@ func (h *EntityHandler) handlePostEntityWithNavigation(w http.ResponseWriter, r 
 		h.writeEntityResponseWithETag(w, r, entity, "", http.StatusCreated, nil, nil)
 	} else {
 		SetODataHeader(w, HeaderODataEntityId, location)
-		w.WriteHeader(http.StatusCreated)
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
 func (h *EntityHandler) handlePostMediaEntity(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	pref := preference.ParsePrefer(r)
+	if pref.ShouldReturnContent(true) && !response.IsAcceptableFormat(r) {
+		WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested format is not supported. Only application/json and application/atom+xml are supported for data responses.")
+		return
+	}
 	content := make([]byte, 0)
 	buf := make([]byte, 4096)
 	for {
@@ -304,7 +309,14 @@ func (h *EntityHandler) handlePostMediaEntity(w http.ResponseWriter, r *http.Req
 	location := h.buildEntityLocation(r, entity)
 	w.Header().Set("Location", location)
 	SetODataHeader(w, HeaderODataEntityId, location)
-	w.WriteHeader(http.StatusCreated)
+	if applied := pref.GetPreferenceApplied(); applied != "" {
+		w.Header().Set(HeaderPreferenceApplied, applied)
+	}
+	if pref.ShouldReturnContent(true) {
+		h.writeEntityResponseWithETag(w, r, entity, "", http.StatusCreated, nil, nil)
+	} else {
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func (h *EntityHandler) validateRequiredProperties(requestData map[string]interface{}) error {
@@ -597,8 +609,8 @@ func (h *EntityHandler) handlePostEntityOverwrite(w http.ResponseWriter, r *http
 	}
 
 	pref := preference.ParsePrefer(r)
-	if pref.ShouldReturnContent(true) && !response.IsAcceptableCharset(r) {
-		WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested response character set is not supported. Data responses use UTF-8.")
+	if pref.ShouldReturnContent(true) && !response.IsAcceptableFormat(r) {
+		WriteError(w, r, http.StatusNotAcceptable, "Not Acceptable", "The requested format is not supported. Only application/json and application/atom+xml are supported for data responses.")
 		return
 	}
 
@@ -694,6 +706,6 @@ func (h *EntityHandler) handlePostEntityOverwrite(w http.ResponseWriter, r *http
 		h.writeEntityResponseWithETag(w, r, result, "", http.StatusCreated, queryOptions.Expand, queryOptions.Select)
 	} else {
 		SetODataHeader(w, HeaderODataEntityId, location)
-		w.WriteHeader(http.StatusCreated)
+		w.WriteHeader(http.StatusNoContent)
 	}
 }

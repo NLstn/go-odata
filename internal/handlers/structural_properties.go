@@ -51,6 +51,13 @@ func (h *EntityHandler) handleGetStructuralProperty(w http.ResponseWriter, r *ht
 		return // Error already written
 	}
 
+	// Single-valued nullable properties are represented by 204, including
+	// raw $value and HEAD. Do not treat nil collection slices as null.
+	if (fieldValue.Kind() == reflect.Ptr || fieldValue.Kind() == reflect.Interface) && fieldValue.IsNil() {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
 	if h.usesPostgresWireTime() {
 		fieldValue = postgresWireDateTime(fieldValue, prop)
 	}
@@ -176,6 +183,13 @@ func (h *EntityHandler) propertyContextPath(r *http.Request, entityKey string, e
 
 // writeRawPropertyValue writes a property value in raw format for /$value requests
 func (h *EntityHandler) writeRawPropertyValue(w http.ResponseWriter, r *http.Request, prop *metadata.PropertyMetadata, fieldValue reflect.Value) {
+	// Nullable non-null pointers contain the primitive value; formatting the
+	// pointer directly would return its address rather than its value.
+	fieldValue = dereferenceValue(fieldValue)
+	if !fieldValue.IsValid() {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	// Set appropriate content type based on the value type
 	valueInterface := fieldValue.Interface()
 
