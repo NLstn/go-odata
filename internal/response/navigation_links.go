@@ -14,7 +14,7 @@ import (
 	"github.com/nlstn/go-odata/internal/query"
 )
 
-func addNavigationLinks(data interface{}, metadata EntityMetadataProvider, expandOptions []query.ExpandOption, selectedNavProps []string, r *http.Request, entitySetName string, metadataLevel string, fullMetadata *internalMetadata.EntityMetadata) []interface{} {
+func addNavigationLinks(data interface{}, metadata EntityMetadataProvider, expandOptions []query.ExpandOption, selectedNavProps []string, selectedProps []string, r *http.Request, entitySetName string, metadataLevel string, fullMetadata *internalMetadata.EntityMetadata) []interface{} {
 	dataValue := reflect.ValueOf(data)
 	if dataValue.Kind() != reflect.Slice {
 		return []interface{}{}
@@ -34,7 +34,7 @@ func addNavigationLinks(data interface{}, metadata EntityMetadataProvider, expan
 		entity := dataValue.Index(i)
 
 		if entity.Kind() == reflect.Map {
-			entityMap := processMapEntity(entity, metadata, expandOptions, selectedNavProps, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter)
+			entityMap := processMapEntity(entity, metadata, expandOptions, selectedNavProps, selectedProps, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter)
 			if entityMap != nil {
 				result[i] = entityMap
 			}
@@ -50,7 +50,7 @@ func addNavigationLinks(data interface{}, metadata EntityMetadataProvider, expan
 	return result
 }
 
-func processMapEntity(entity reflect.Value, metadata EntityMetadataProvider, expandOptions []query.ExpandOption, selectedNavProps []string, baseURL, entitySetName string, metadataLevel string, fullMetadata *internalMetadata.EntityMetadata, annotationFilter *string) map[string]interface{} {
+func processMapEntity(entity reflect.Value, metadata EntityMetadataProvider, expandOptions []query.ExpandOption, selectedNavProps []string, selectedProps []string, baseURL, entitySetName string, metadataLevel string, fullMetadata *internalMetadata.EntityMetadata, annotationFilter *string) map[string]interface{} {
 	entityMap, ok := entity.Interface().(map[string]interface{})
 	if !ok {
 		return nil
@@ -76,6 +76,9 @@ func processMapEntity(entity reflect.Value, metadata EntityMetadataProvider, exp
 		if keySegment != "" {
 			entityID := fmt.Sprintf("%s/%s(%s)", baseURL, entitySetName, keySegment)
 			entityMap["@odata.id"] = entityID
+			for _, name := range query.SelectedNamedStreamProperties(selectedProps, fullMetadata) {
+				entityMap[name+"@odata.mediaReadLink"] = entityID + "/" + name
+			}
 		}
 	}
 
