@@ -120,7 +120,7 @@ func (p *ewProvider) GetETagProperty() *PropertyMetadata {
 func legacyCollectionBody(t *testing.T, data interface{}, provider EntityMetadataProvider, fullMD *internalMetadata.EntityMetadata, metadataLevel string, selectedNavProps []string, contextURL string) string {
 	t.Helper()
 	r := httptest.NewRequest("GET", "http://example.com/EwEntities", nil)
-	transformed := addNavigationLinks(data, provider, nil, selectedNavProps, r, "EwEntities", metadataLevel, fullMD)
+	transformed := addNavigationLinks(data, provider, nil, selectedNavProps, nil, r, "EwEntities", metadataLevel, fullMD)
 
 	envelope := AcquireOrderedMapWithCapacity(2)
 	if contextURL != "" {
@@ -299,7 +299,7 @@ func TestFastWriterMatchesLegacyPathExpand(t *testing.T) {
 
 			// LEGACY path with the same $expand options.
 			lr := httptest.NewRequest("GET", "http://example.com/EwEntities", nil)
-			transformed := addNavigationLinks(data, provider, tc.expand, nil, lr, "EwEntities", tc.metadataLevel, fullMD)
+			transformed := addNavigationLinks(data, provider, tc.expand, nil, nil, lr, "EwEntities", tc.metadataLevel, fullMD)
 			envelope := AcquireOrderedMapWithCapacity(2)
 			if tc.metadataLevel != MetadataNone {
 				envelope.Set("@odata.context", buildContextURLWithSelect(lr, "EwEntities", ContextProjection(lr, nil, tc.expand)))

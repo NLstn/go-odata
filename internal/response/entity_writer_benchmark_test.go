@@ -86,7 +86,7 @@ func benchLegacy(b *testing.B, data interface{}, provider *ewProvider, fullMD *i
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		buf.Reset()
-		transformed := addNavigationLinks(data, provider, nil, nil, r, "EwEntities", MetadataMinimal, fullMD)
+		transformed := addNavigationLinks(data, provider, nil, nil, nil, r, "EwEntities", MetadataMinimal, fullMD)
 		envelope := AcquireOrderedMapWithCapacity(2)
 		envelope.Set("@odata.context", "http://example.com/$metadata#EwEntities")
 		envelope.Set("value", transformed)
@@ -199,7 +199,7 @@ func BenchmarkEntityCollectionExpandLegacy100(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		buf.Reset()
-		transformed := addNavigationLinks(data, provider, expand, nil, r, "EwEntities", MetadataMinimal, fullMD)
+		transformed := addNavigationLinks(data, provider, expand, nil, nil, r, "EwEntities", MetadataMinimal, fullMD)
 		envelope := AcquireOrderedMapWithCapacity(2)
 		envelope.Set("@odata.context", "http://example.com/$metadata#EwEntities")
 		envelope.Set("value", transformed)

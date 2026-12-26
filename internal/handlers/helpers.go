@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -565,7 +566,7 @@ func (h *EntityHandler) buildEntityResponseWithMetadata(navValue reflect.Value, 
 }
 
 // buildOrderedEntityResponseWithMetadata builds an ordered OData entity response with metadata level support
-func (h *EntityHandler) buildOrderedEntityResponseWithMetadata(result interface{}, contextURL string, metadataLevel string, r *http.Request, etagValue string, expandOptions []query.ExpandOption) *response.OrderedMap {
+func (h *EntityHandler) buildOrderedEntityResponseWithMetadata(result interface{}, contextURL string, metadataLevel string, r *http.Request, etagValue string, expandOptions []query.ExpandOption, selectedProps []string) *response.OrderedMap {
 	odataResponse := response.NewOrderedMap()
 	ieee754Compatible := response.GetIEEE754Compatible(r)
 
@@ -672,6 +673,28 @@ func (h *EntityHandler) buildOrderedEntityResponseWithMetadata(result interface{
 				}
 
 				odataResponse.Set(keyStr, response.EncodeEdmBinary(normalizeDecimalForJSON(enumMapValue(value, mapPropMeta), ieee754Compatible)))
+			}
+		}
+
+		// A selected navigation property is linked rather than populated with
+		// a false null merely because it was not expanded. Named streams
+		// likewise use read-link control information, not inline Go markers.
+		resourceURL := entityID
+		if h.metadata.SingletonName != "" {
+			resourceURL = response.BuildBaseURL(r) + "/" + h.metadata.SingletonName
+		}
+		if metadataLevel != "none" && resourceURL != "" {
+			selectedNav := selectedNavigationProps(selectedProps, h.metadata)
+			for _, prop := range h.metadata.Properties {
+				if !prop.IsNavigationProp {
+					continue
+				}
+				if metadataLevel == "full" || slices.Contains(selectedNav, prop.JsonName) {
+					odataResponse.Set(prop.JsonName+"@odata.navigationLink", resourceURL+"/"+prop.JsonName)
+				}
+			}
+			for _, name := range query.SelectedNamedStreamProperties(selectedProps, h.metadata) {
+				odataResponse.Set(name+"@odata.mediaReadLink", resourceURL+"/"+name)
 			}
 		}
 

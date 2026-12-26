@@ -52,6 +52,30 @@ func selectContainsWildcard(selectedProperties []string) bool {
 	return false
 }
 
+// SelectedNamedStreamProperties returns the names of explicitly selected
+// named streams (or all named streams for a wildcard). These properties are
+// projected as links by the response writer rather than inline Go markers.
+func SelectedNamedStreamProperties(selected []string, meta *metadata.EntityMetadata) []string {
+	if meta == nil || len(selected) == 0 {
+		return nil
+	}
+	wildcard := selectContainsWildcard(selected)
+	var names []string
+	for _, prop := range meta.StreamProperties {
+		if wildcard {
+			names = append(names, prop.JsonName)
+			continue
+		}
+		for _, name := range selected {
+			if name == prop.Name || name == prop.JsonName {
+				names = append(names, prop.JsonName)
+				break
+			}
+		}
+	}
+	return names
+}
+
 func splitSelectedPaths(selectedProperties []string, entityMetadata *metadata.EntityMetadata) (map[string]bool, map[string][]string, map[string][]string) {
 	selectedPropMap := make(map[string]bool)
 	navPropSelects := make(map[string][]string)
@@ -246,6 +270,9 @@ func ApplySelect(results interface{}, selectedProperties []string, entityMetadat
 			hasNavSelect := len(navPropSelects[prop.JsonName]) > 0 || len(navPropSelects[prop.Name]) > 0
 			hasComplexSelect := prop.IsComplexType && (len(complexPropSelects[prop.JsonName]) > 0 || len(complexPropSelects[prop.Name]) > 0)
 
+			if prop.IsStream || (prop.IsNavigationProp && !isExpanded && !hasNavSelect) {
+				continue
+			}
 			if isSelected || isKey || isExpanded || hasNavSelect || hasComplexSelect {
 				fieldValue := item.FieldByName(prop.Name)
 				if fieldValue.IsValid() && fieldValue.CanInterface() {
@@ -328,8 +355,11 @@ func ApplySelectToEntity(entity interface{}, selectedProperties []string, entity
 	if entityValue.IsValid() && entityValue.Kind() == reflect.Map {
 		filteredEntity := make(map[string]interface{})
 		for _, prop := range entityMetadata.Properties {
+			if prop.IsStream || (prop.IsNavigationProp && expandedPropMap[prop.Name] == nil && expandedPropMap[prop.JsonName] == nil) {
+				continue
+			}
 			isSelected := selectedPropMap[prop.JsonName] || selectedPropMap[prop.Name]
-			if !isSelected && !prop.IsKey {
+			if !isSelected && !prop.IsKey && !prop.IsNavigationProp {
 				continue
 			}
 			if value, ok := metadata.ReadPropertyValue(entity, prop); ok {
@@ -353,6 +383,9 @@ func ApplySelectToEntity(entity interface{}, selectedProperties []string, entity
 		hasNavSelect := len(navPropSelects[prop.JsonName]) > 0 || len(navPropSelects[prop.Name]) > 0
 		hasComplexSelect := prop.IsComplexType && (len(complexPropSelects[prop.JsonName]) > 0 || len(complexPropSelects[prop.Name]) > 0)
 
+		if prop.IsStream || (prop.IsNavigationProp && !isExpanded && !hasNavSelect) {
+			continue
+		}
 		if isSelected || isKey || isExpanded || hasNavSelect || hasComplexSelect {
 			fieldValue := entityValue.FieldByName(prop.Name)
 			if fieldValue.IsValid() && fieldValue.CanInterface() {
