@@ -3,6 +3,7 @@ package response
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -76,5 +77,49 @@ func TestNegotiationComputedOnce(t *testing.T) {
 	second := getNegotiation(req)
 	if first != second {
 		t.Fatalf("expected the cached negotiation to be reused, got distinct instances")
+	}
+}
+
+func TestAcceptCharsetNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		name, accept, acceptCharset, path string
+		acceptable, atom, hasCharset      bool
+	}{
+		{"override invalid charset", "application/json;charset=iso-8859-1", "utf-8", "/Products", true, false, true},
+		{"specific exclusion overrides wildcard", "application/json;charset=utf-8", "*;q=1, UTF-8;q=0", "/Products", false, false, true},
+		{"wildcard accepted", "application/json;charset=iso-8859-1", "*;q=0.5", "/Products", true, false, true},
+		{"no matching charset", "application/json;charset=utf-8", "iso-8859-1", "/Products", false, false, true},
+		{"do not add unsolicited charset", "application/json", "utf-8", "/Products", true, false, false},
+		{"atom no charset", "application/atom+xml", "", "/Products", true, true, false},
+		{"atom explicit charset", "application/atom+xml;charset=utf-8", "", "/Products", true, true, true},
+		{"override preserves other parameters", "application/json;charset=iso-8859-1;unknown=1", "utf-8", "/Products", false, false, false},
+		{"format takes precedence", "application/json;charset=iso-8859-1", "iso-8859-1", "/Products?$format=json", true, false, false},
+		{"winning media range determines charset", "application/atom+xml;charset=utf-8;q=0.2, application/json;q=1", "", "/Products", true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			r.Header.Set("Accept", tc.accept)
+			if tc.acceptCharset != "" {
+				r.Header.Set("Accept-Charset", tc.acceptCharset)
+			}
+			for _, req := range []*http.Request{r, r.WithContext(WithNegotiation(r.Context(), r))} {
+				if IsAcceptableFormat(req) != tc.acceptable {
+					t.Fatalf("acceptable=%v want %v", IsAcceptableFormat(req), tc.acceptable)
+				}
+				if !tc.acceptable {
+					continue
+				}
+				if IsAtomFormat(req) != tc.atom {
+					t.Fatalf("Atom=%v want %v", IsAtomFormat(req), tc.atom)
+				}
+				contentType := BuildJSONContentType(req)
+				if tc.atom {
+					contentType = atomContentTypeForRequest(req)
+				}
+				if strings.Contains(contentType, "charset=") != tc.hasCharset {
+					t.Fatalf("Content-Type=%q, want charset=%v", contentType, tc.hasCharset)
+				}
+			}
+		})
 	}
 }
