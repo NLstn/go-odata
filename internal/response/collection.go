@@ -117,7 +117,7 @@ func writeODataCollectionWithNavigationResponse(w http.ResponseWriter, r *http.R
 
 	if IsAtomFormat(r) {
 		// For Atom format, transform data with minimal metadata to populate @odata.id per entry.
-		transformedData := addNavigationLinks(data, metadata, expandOptions, selectedNavProps, r, entitySetName, MetadataMinimal, fullMetadata)
+		transformedData := addNavigationLinks(data, metadata, expandOptions, selectedNavProps, selectedProps, r, entitySetName, MetadataMinimal, fullMetadata)
 		if transformedData == nil {
 			transformedData = []interface{}{}
 		}
@@ -163,7 +163,7 @@ func writeODataCollectionWithNavigationResponse(w http.ResponseWriter, r *http.R
 		}
 	}
 
-	transformedData := addNavigationLinks(data, metadata, expandOptions, selectedNavProps, r, entitySetName, metadataLevel, fullMetadata)
+	transformedData := addNavigationLinks(data, metadata, expandOptions, selectedNavProps, selectedProps, r, entitySetName, metadataLevel, fullMetadata)
 	if transformedData == nil {
 		transformedData = []interface{}{}
 	}

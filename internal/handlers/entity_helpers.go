@@ -262,7 +262,7 @@ func (h *EntityHandler) writeEntityResponseWithETag(w http.ResponseWriter, r *ht
 		contextURL = response.BuildSingletonContextURL(r, h.metadata.SingletonName, contextProps)
 	}
 
-	odataResponse := h.buildOrderedEntityResponseWithMetadata(result, contextURL, metadataLevel, r, etagValue, expandOptions)
+	odataResponse := h.buildOrderedEntityResponseWithMetadata(result, contextURL, metadataLevel, r, etagValue, expandOptions, selectedProps)
 
 	if pref.OmitsNulls() {
 		response.OmitNullValues(odataResponse)
