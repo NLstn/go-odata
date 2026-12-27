@@ -356,6 +356,15 @@ includes rows with a null Number, rather than inheriting SQL UNKNOWN. Existing
 application-provided source authorization filters retain their database predicate
 semantics; do not assume their null behavior changed with client filtering.
 
+Canonical function comparisons evaluate the actual function result. For
+`concat`, a quoted string argument is always a literal; a model property
+argument is a resolved column reference. The parsed function's argument list
+preserves this distinction rather than guessing from capitalization. The
+parsed concat Value is a two-element argument list; property references have
+type `odata.FilterPropertyOperand`, and ordinary strings are literals. Existing
+custom handlers that inspect function arguments should account for this
+representation. Right-hand navigation arguments are not supported.
+
 ## Query Options
 
 Virtual entities support the same OData query options as regular entities ($filter, $select, $expand, etc.). The parsed query options are available in the `OverwriteContext` parameter, allowing you to apply them to your custom data source:

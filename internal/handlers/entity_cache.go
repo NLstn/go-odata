@@ -287,7 +287,7 @@ func (h *EntityHandler) filterSupported(expr *query.FilterExpression) bool {
 	case query.OpContains, query.OpStartsWith, query.OpEndsWith:
 		// Ordinal string functions only make sense for string properties.
 		primitiveType, ok := prop.EffectivePrimitiveType()
-		return ok && primitiveType == metadata.PrimitiveTypeString && prop.Nullable != nil && !*prop.Nullable
+		return ok && primitiveType == metadata.PrimitiveTypeString && prop.Nullable != nil && !*prop.Nullable && expr.Value != nil
 	case query.OpIn:
 		_, isSlice := expr.Value.([]interface{})
 		return isSlice
