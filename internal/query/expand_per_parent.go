@@ -74,7 +74,7 @@ func ApplyPerParentExpand(db *gorm.DB, results interface{}, expandOptions []Expa
 				parentChildren = reflect.MakeSlice(sliceType, 0, 0)
 			}
 
-			parentChildren = applyPerParentPagination(parentChildren, expandOpt.Skip, expandOpt.Top)
+			parentChildren = applyPerParentPagination(parentChildren, expandOpt.Skip, expandOpt.Top, expandOpt.Count)
 			childResultsForParent := reflect.New(sliceType)
 			childResultsForParent.Elem().Set(parentChildren)
 
@@ -518,7 +518,7 @@ func groupChildrenByParentKey(children reflect.Value, constraints []parentRefere
 	return grouped
 }
 
-func applyPerParentPagination(values reflect.Value, skip *int, top *int) reflect.Value {
+func applyPerParentPagination(values reflect.Value, skip *int, top *int, count bool) reflect.Value {
 	if !values.IsValid() || values.Kind() != reflect.Slice {
 		return values
 	}
@@ -533,9 +533,13 @@ func applyPerParentPagination(values reflect.Value, skip *int, top *int) reflect
 
 	end := values.Len()
 	if top != nil && *top >= 0 {
-		// Fetch top+1 items so the response layer can detect truncation and emit @odata.nextLink.
-		if start+*top+1 < end {
-			end = start + *top + 1
+		// Limit to the requested result, preserving the legacy lookahead only
+		// for count materialization. Compare against remaining length to avoid overflow.
+		if *top < end-start {
+			end = start + *top
+			if count {
+				end++
+			}
 		}
 	}
 
