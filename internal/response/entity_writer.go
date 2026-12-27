@@ -47,6 +47,7 @@ type fastEntityContext struct {
 	// their (possibly nested-transformed) value plus @odata.count/@odata.nextLink;
 	// unexpanded ones fall back to navigation-link behavior.
 	expandOptions    []query.ExpandOption
+	expandCounts     *query.ExpandedCounts
 	annotationFilter *string
 	// selectedSet, when non-nil, restricts emitted structural properties to the
 	// named set (matching either the Go field name or the JSON name) plus key
@@ -298,7 +299,7 @@ func writeFastEntity(buf *bytes.Buffer, entity reflect.Value, ctx *fastEntityCon
 			// plus @odata.count, mirroring the expand branch of
 			// processNavigationPropertyOrderedWithMetadata.
 			if expandOpt := query.FindExpandOption(ctx.expandOptions, e.navProp.Name, e.navProp.JsonName); expandOpt != nil {
-				if err := ctx.writeExpandedNavigation(buf, entity.Field(j), e.navProp, info.JsonName, expandOpt, writeKey, enc); err != nil {
+				if err := ctx.writeExpandedNavigation(buf, entity, entity.Field(j), e.navProp, info.JsonName, expandOpt, writeKey, enc); err != nil {
 					return err
 				}
 				continue
@@ -388,15 +389,12 @@ func writeFastEntity(buf *bytes.Buffer, entity reflect.Value, ctx *fastEntityCon
 // (count, value). The value — with nested $select/$expand/$ref/$count
 // already applied by ApplyExpandOptionToValue — is serialized through encodeFallback,
 // which yields the same bytes the OrderedMap path's marshalTo produces for it.
-func (ctx *fastEntityContext) writeExpandedNavigation(buf *bytes.Buffer, fieldValue reflect.Value, navProp *PropertyMetadata, jsonName string, expandOpt *query.ExpandOption, writeKey func(string), enc **json.Encoder) error {
-	if expandOpt.Top != nil && navProp.NavigationIsArray {
-		fieldValue, _ = TruncateExpandedCollectionToTop(fieldValue, *expandOpt.Top)
-	}
+func (ctx *fastEntityContext) writeExpandedNavigation(buf *bytes.Buffer, parent, fieldValue reflect.Value, navProp *PropertyMetadata, jsonName string, expandOpt *query.ExpandOption, writeKey func(string), enc **json.Encoder) error {
 
 	updatedValue := fieldValue.Interface()
 	var count *int
 	if targetMetadata, err := ctx.fullMetadata.ResolveNavigationTarget(navProp.Name); err == nil {
-		updatedValue, count = ApplyExpandOptionToValue(updatedValue, expandOpt, targetMetadata)
+		updatedValue, count = ApplyExpandedValue(updatedValue, expandOpt, targetMetadata, parent, ctx.fullMetadata, ctx.expandCounts)
 	}
 
 	if count != nil {
@@ -481,7 +479,7 @@ func addressableInterface(entity reflect.Value) interface{} {
 // slow path uses.
 func writeFastEntityFallback(buf *bytes.Buffer, entity reflect.Value, ctx *fastEntityContext) error {
 	om := AcquireOrderedMapWithCapacity(entity.NumField() + 3)
-	processStructEntityOrderedInto(om, entity, ctx.metadata, nil, ctx.selectedNavProps, ctx.baseURL, ctx.entitySetName, ctx.metadataLevel, ctx.fullMetadata, ctx.annotationFilter)
+	processStructEntityOrderedInto(om, entity, ctx.metadata, nil, ctx.selectedNavProps, ctx.baseURL, ctx.entitySetName, ctx.metadataLevel, ctx.fullMetadata, ctx.annotationFilter, ctx.expandCounts)
 	err := om.marshalTo(buf)
 	om.Release()
 	return err

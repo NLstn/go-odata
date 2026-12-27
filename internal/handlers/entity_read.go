@@ -66,6 +66,9 @@ func (h *EntityHandler) HandleEntity(w http.ResponseWriter, r *http.Request, ent
 
 // handleGetEntity handles GET requests for individual entities
 func (h *EntityHandler) handleGetEntity(w http.ResponseWriter, r *http.Request, entityKey string) {
+	if ctx := query.WithExpandedCounts(r.Context(), r.URL.RawQuery); query.ExpandedCountsFromContext(ctx) != nil {
+		r = r.WithContext(ctx)
+	}
 	ctx := r.Context()
 
 	// Start tracing span for entity read
@@ -136,6 +139,7 @@ func (h *EntityHandler) handleGetEntity(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if hasOverride {
+		query.ExpandedCountsFromContext(r.Context()).MarkReplacement()
 		result = override
 	}
 

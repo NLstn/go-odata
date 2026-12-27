@@ -21,6 +21,9 @@ import (
 )
 
 func (h *EntityHandler) handleGetCollection(w http.ResponseWriter, r *http.Request) {
+	if ctx := query.WithExpandedCounts(r.Context(), r.URL.RawQuery); query.ExpandedCountsFromContext(ctx) != nil {
+		r = r.WithContext(ctx)
+	}
 	ctx := r.Context()
 
 	// Start tracing span for collection read

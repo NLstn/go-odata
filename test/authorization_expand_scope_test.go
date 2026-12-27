@@ -91,16 +91,17 @@ func testAuthorizedExpansionScope(t *testing.T, dialector gorm.Dialector) {
 	}
 	allowed := &odata.FilterExpression{Logical: "or", Left: eq("east"), Right: eq("west")}
 	for _, tc := range []struct {
-		name  string
-		top   string
-		scope *odata.FilterExpression
-		want  [][]int
+		name   string
+		top    string
+		scope  *odata.FilterExpression
+		want   [][]int
+		counts []int
 	}{
-		{"first page", "1", allowed, [][]int{{2}, {5}}},
-		{"larger page", "3", allowed, [][]int{{2, 1}, {5}}},
-		{"no grants", "1", &odata.FilterExpression{Value: false}, [][]int{{}, {}}},
-		{"unrestricted", "1", nil, [][]int{{3}, {6}}},
-		{"unmapped policy property", "1", &odata.FilterExpression{Property: "Unmapped", Operator: "eq", Value: "east"}, nil},
+		{"first page", "1", allowed, [][]int{{2}, {5}}, []int{2, 1}},
+		{"larger page", "3", allowed, [][]int{{2, 1}, {5}}, []int{2, 1}},
+		{"no grants", "1", &odata.FilterExpression{Value: false}, [][]int{{}, {}}, []int{0, 0}},
+		{"unrestricted", "1", nil, [][]int{{3}, {6}}, []int{3, 2}},
+		{"unmapped policy property", "1", &odata.FilterExpression{Property: "Unmapped", Operator: "eq", Value: "east"}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := svc.SetPolicy(expansionScope{filter: tc.scope}); err != nil {
@@ -139,6 +140,30 @@ func testAuthorizedExpansionScope(t *testing.T, dialector gorm.Dialector) {
 					if !reflect.DeepEqual(got, tc.want) {
 						t.Fatalf("expanded item IDs = %v, want %v", got, tc.want)
 					}
+					params.Set("$expand", "Items($filter=Active eq true;$orderby=Id desc;$top="+tc.top+";$select=Id;$count=true)")
+					counted := authorizationRequest(svc, http.MethodGet, "/ExpansionGroups?"+params.Encode(), "", map[string]string{"OData-MaxVersion": version})
+					var payload struct {
+						Value []struct {
+							Items []ExpansionItem
+							Count *int `json:"Items@odata.count"`
+						}
+					}
+					if counted.Code != http.StatusOK || json.Unmarshal(counted.Body.Bytes(), &payload) != nil || len(payload.Value) != len(tc.counts) {
+						t.Fatalf("counted expansion failed: %d %s", counted.Code, counted.Body)
+					}
+					for i, row := range payload.Value {
+						if row.Count == nil || *row.Count != tc.counts[i] {
+							t.Fatalf("expanded authorized count for group %d: %s", i, counted.Body)
+						}
+						ids := make([]int, 0, len(row.Items))
+						for _, item := range row.Items {
+							ids = append(ids, item.ID)
+						}
+						if !reflect.DeepEqual(ids, tc.want[i]) {
+							t.Fatalf("count changed authorized page: %v", ids)
+						}
+					}
+
 				})
 			}
 		})

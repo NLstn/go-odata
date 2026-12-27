@@ -12,37 +12,37 @@ import (
 
 // ApplyExpandOptionToValue applies nested expand annotations and returns updated value and optional count.
 func ApplyExpandOptionToValue(value interface{}, expandOpt *query.ExpandOption, targetMetadata *metadata.EntityMetadata) (interface{}, *int) {
+	return ApplyExpandedValue(value, expandOpt, targetMetadata, reflect.Value{}, nil, nil)
+}
+
+// ApplyExpandedValue retains the pre-pagination count of the actual materialized
+// parent/page, before wire projection or conversion to references. A replacement
+// page for which the exact count is unknown must not acquire a fabricated count.
+func ApplyExpandedValue(value interface{}, expandOpt *query.ExpandOption, targetMetadata *metadata.EntityMetadata, parent reflect.Value, parentMetadata *metadata.EntityMetadata, counts *query.ExpandedCounts) (interface{}, *int) {
 	if expandOpt == nil {
 		return value, nil
 	}
-
-	// Per OData spec §5.1.3, $expand=Nav/$ref returns only entity references.
-	if expandOpt.IsRef {
-		return toEntityReferences(value, targetMetadata), nil
+	var count *int
+	if expandOpt.Count {
+		if expandOpt.Top != nil || expandOpt.Skip != nil {
+			count = counts.Count(expandOpt, parent, reflect.ValueOf(value), parentMetadata, targetMetadata)
+		} else {
+			count = expandedCollectionCount(value)
+		}
 	}
-
 	updatedValue := value
-
-	// Apply nested $select first if specified
-	// NOTE: Only apply if Select has values - this is for nested $select in expand syntax like $expand=Products($select=ID)
-	// Top-level select with navigation paths (like $select=Product/Name) is handled differently
+	if expandOpt.Top != nil && value != nil {
+		if limited, truncated := TruncateExpandedCollectionToTop(reflect.ValueOf(value), *expandOpt.Top); truncated {
+			updatedValue = limited.Interface()
+		}
+	}
+	if expandOpt.IsRef {
+		return toEntityReferences(updatedValue, targetMetadata), count
+	}
 	if len(expandOpt.Select) > 0 && targetMetadata != nil {
 		updatedValue = query.ProjectExpandedSelection(updatedValue, expandOpt.Select, expandOpt.Expand, targetMetadata, expandedWireValue)
 	}
-
-	// Apply nested $expand
-	updatedValue = applyNestedExpandAnnotations(updatedValue, expandOpt.Expand, targetMetadata)
-
-	// Handle $count on the expanded collection
-	if !expandOpt.Count {
-		return updatedValue, nil
-	}
-
-	count := expandedCollectionCount(updatedValue)
-	if count == nil {
-		return updatedValue, nil
-	}
-
+	updatedValue = applyNestedExpandAnnotations(updatedValue, expandOpt.Expand, targetMetadata, counts)
 	return updatedValue, count
 }
 
@@ -212,14 +212,14 @@ func formatRefKeyValue(v reflect.Value) string {
 }
 
 // ApplyExpandAnnotationsToMap applies expand annotations to a map-based entity representation.
-func ApplyExpandAnnotationsToMap(entityMap map[string]interface{}, expandOptions []query.ExpandOption, metadata *metadata.EntityMetadata) map[string]interface{} {
-	if hasNestedPropertySelect(expandOptions) {
+func ApplyExpandAnnotationsToMap(entityMap map[string]interface{}, expandOptions []query.ExpandOption, metadata *metadata.EntityMetadata, counts *query.ExpandedCounts) map[string]interface{} {
+	if counts != nil || hasNestedPropertySelect(expandOptions) {
 		entityMap = maps.Clone(entityMap)
 	}
-	return applyNestedExpandAnnotationsToMap(entityMap, expandOptions, metadata)
+	return applyNestedExpandAnnotationsToMap(entityMap, expandOptions, metadata, counts)
 }
 
-func applyNestedExpandAnnotations(value interface{}, expandOptions []query.ExpandOption, metadata *metadata.EntityMetadata) interface{} {
+func applyNestedExpandAnnotations(value interface{}, expandOptions []query.ExpandOption, metadata *metadata.EntityMetadata, counts *query.ExpandedCounts) interface{} {
 	if value == nil || len(expandOptions) == 0 || metadata == nil {
 		return value
 	}
@@ -230,15 +230,15 @@ func applyNestedExpandAnnotations(value interface{}, expandOptions []query.Expan
 		if val.IsNil() {
 			return value
 		}
-		return applyNestedExpandAnnotations(val.Elem().Interface(), expandOptions, metadata)
+		return applyNestedExpandAnnotations(val.Elem().Interface(), expandOptions, metadata, counts)
 	case reflect.Slice, reflect.Array:
 		result := make([]interface{}, val.Len())
 		for i := 0; i < val.Len(); i++ {
-			result[i] = applyNestedExpandAnnotations(val.Index(i).Interface(), expandOptions, metadata)
+			result[i] = applyNestedExpandAnnotations(val.Index(i).Interface(), expandOptions, metadata, counts)
 		}
 		return result
 	case reflect.Struct:
-		return applyNestedExpandAnnotationsToStruct(val, expandOptions, metadata)
+		return applyNestedExpandAnnotationsToStruct(val, expandOptions, metadata, counts)
 	case reflect.Map:
 		if val.Type().Key().Kind() != reflect.String {
 			return value
@@ -252,16 +252,16 @@ func applyNestedExpandAnnotations(value interface{}, expandOptions []query.Expan
 			}
 			entityMap = converted
 		}
-		if hasNestedPropertySelect(expandOptions) {
+		if counts != nil || hasNestedPropertySelect(expandOptions) {
 			entityMap = maps.Clone(entityMap)
 		}
-		return applyNestedExpandAnnotationsToMap(entityMap, expandOptions, metadata)
+		return applyNestedExpandAnnotationsToMap(entityMap, expandOptions, metadata, counts)
 	default:
 		return value
 	}
 }
 
-func applyNestedExpandAnnotationsToStruct(entityVal reflect.Value, expandOptions []query.ExpandOption, metadata *metadata.EntityMetadata) map[string]interface{} {
+func applyNestedExpandAnnotationsToStruct(entityVal reflect.Value, expandOptions []query.ExpandOption, metadata *metadata.EntityMetadata, counts *query.ExpandedCounts) map[string]interface{} {
 	result := make(map[string]interface{})
 
 	if !entityVal.IsValid() {
@@ -301,17 +301,7 @@ func applyNestedExpandAnnotationsToStruct(entityVal reflect.Value, expandOptions
 			if expandOpt != nil {
 				targetMetadata, err := metadata.ResolveNavigationTarget(propMeta.Name)
 				if err == nil {
-					// Apply $top truncation for collection navigation properties.
-					// Keep the response bounded even when count materialization or a hook
-					// supplies additional values. We must trim back to top here because
-					// this path (struct → map conversion) does not go through
-					// processNavigationPropertyOrderedWithMetadata, which is where the
-					// trimming normally happens for top-level expanded collections.
-					fv := fieldVal
-					if expandOpt.Top != nil && propMeta.NavigationIsArray && fv.Kind() == reflect.Slice {
-						fv, _ = TruncateExpandedCollectionToTop(fv, *expandOpt.Top)
-					}
-					updatedValue, count := ApplyExpandOptionToValue(fv.Interface(), expandOpt, targetMetadata)
+					updatedValue, count := ApplyExpandedValue(fieldVal.Interface(), expandOpt, targetMetadata, entityVal, metadata, counts)
 					result[jsonName] = updatedValue
 					if count != nil {
 						result[jsonName+"@odata.count"] = *count
@@ -331,9 +321,9 @@ func applyNestedExpandAnnotationsToStruct(entityVal reflect.Value, expandOptions
 	return result
 }
 
-func applyNestedExpandAnnotationsToMap(entityMap map[string]interface{}, expandOptions []query.ExpandOption, metadata *metadata.EntityMetadata) map[string]interface{} {
+func applyNestedExpandAnnotationsToMap(entityMap map[string]interface{}, expandOptions []query.ExpandOption, metadata *metadata.EntityMetadata, counts *query.ExpandedCounts) map[string]interface{} {
 	for i := range expandOptions {
-		opt := expandOptions[i]
+		opt := &expandOptions[i]
 		propMeta := metadata.FindNavigationProperty(opt.NavigationProperty)
 		if propMeta == nil {
 			continue
@@ -349,14 +339,7 @@ func applyNestedExpandAnnotationsToMap(entityMap map[string]interface{}, expandO
 			continue
 		}
 
-		updatedValue, count := ApplyExpandOptionToValue(value, &opt, targetMetadata)
-		// Projected entities bypass the struct writer. Limit the payload
-		// without changing a count already calculated.
-		if propMeta.NavigationIsArray && opt.Top != nil {
-			if val, truncated := TruncateExpandedCollectionToTop(reflect.ValueOf(updatedValue), *opt.Top); truncated {
-				updatedValue = val.Interface()
-			}
-		}
+		updatedValue, count := ApplyExpandedValue(value, opt, targetMetadata, reflect.ValueOf(entityMap), metadata, counts)
 		entityMap[key] = updatedValue
 		if count != nil {
 			entityMap[propMeta.JsonName+"@odata.count"] = *count

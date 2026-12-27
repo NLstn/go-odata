@@ -100,6 +100,9 @@ func (h *EntityHandler) HandleNavigationPropertyCount(w http.ResponseWriter, r *
 
 // handleGetNavigationProperty handles GET requests for navigation properties
 func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *http.Request, entityKey string, navigationProperty string, isRef bool) {
+	if ctx := query.WithExpandedCounts(r.Context(), r.URL.RawQuery); query.ExpandedCountsFromContext(ctx) != nil {
+		r = r.WithContext(ctx)
+	}
 	// Parse the navigation property to extract any key (e.g., RelatedProducts(2))
 	navPropName, targetKey := h.parseNavigationPropertyWithKey(navigationProperty)
 
@@ -545,7 +548,7 @@ func (h *EntityHandler) createNavFetchFunc(relatedDB *gorm.DB, targetMetadata *m
 			return nil, err
 		}
 
-		if queryOptions.HasPropertySelectOptions() && len(queryOptions.Expand) > 0 {
+		if (queryOptions.HasPropertySelectOptions() || query.HasExpandedCount(queryOptions.Expand)) && len(queryOptions.Expand) > 0 {
 			// Nested policy filters were applied during option parsing. Use the
 			// same per-parent loader as ordinary collections, rather than
 			// presenting an unloaded relationship as an empty expansion.
@@ -584,7 +587,7 @@ func (h *EntityHandler) createNavWriteResponse(w http.ResponseWriter, r *http.Re
 		}
 
 		results = h.postgresWireTimes(results, targetMetadata)
-		if queryOptions.HasPropertySelectOptions() {
+		if queryOptions.HasPropertySelectOptions() || query.HasExpandedCount(queryOptions.Expand) {
 			// Use the target-aware writer for property-local options. The
 			// canonical context path is already resolved for the relationship.
 			adapter := newMetadataAdapter(targetMetadata, h.namespaceOrDefault())

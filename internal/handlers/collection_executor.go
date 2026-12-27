@@ -94,6 +94,7 @@ func (h *EntityHandler) executeCollectionQuery(w http.ResponseWriter, r *http.Re
 			if !h.validateAfterReadPage(w, r, override, pageLimit) {
 				return
 			}
+			query.ExpandedCountsFromContext(r.Context()).MarkReplacement()
 			results = override
 		}
 	}
