@@ -180,4 +180,52 @@ func testAuthorizedExpansionScope(t *testing.T, dialector gorm.Dialector) {
 			}
 		})
 	}
+	// Search is applied only to scoped child rows, before count and paging.
+	// These fixtures exercise a hidden matching row and a zero-result parent.
+	for _, tc := range []struct {
+		scope  *odata.FilterExpression
+		counts []int
+		first  []int
+	}{
+		{allowed, []int{1, 0}, []int{1, 0}},
+		{nil, []int{2, 1}, []int{3, 6}},
+	} {
+		if err := svc.SetPolicy(expansionScope{filter: tc.scope}); err != nil {
+			t.Fatal(err)
+		}
+		for _, version := range []string{"4.0", "4.01", "4.02"} {
+			for _, only := range []bool{false, true} {
+				expand := "Items($search=east OR north;$filter=Active eq true;$orderby=Id desc;$top=1;$select=Id;$count=true)"
+				if only {
+					expand = "Items/$count($search=east OR north;$filter=Active eq true)"
+				}
+				q := url.Values{"$orderby": {"Id"}, "$select": {"Id"}, "$expand": {expand}}
+				r := authorizationRequest(svc, http.MethodGet, "/ExpansionGroups?"+q.Encode(), "", map[string]string{"OData-MaxVersion": version})
+				var body struct{ Value []map[string]interface{} }
+				if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &body) != nil || len(body.Value) != 2 {
+					t.Fatalf("scoped search: %d %s", r.Code, r.Body)
+				}
+				for i, row := range body.Value {
+					if row["Items@odata.count"] != float64(tc.counts[i]) {
+						t.Fatalf("wrong search count: %s", r.Body)
+					}
+					raw, present := row["Items"]
+					if only {
+						if present {
+							t.Fatalf("count-only has child body: %s", r.Body)
+						}
+						continue
+					}
+					children, ok := raw.([]interface{})
+					if !ok || len(children) != min(1, tc.counts[i]) {
+						t.Fatalf("wrong search page: %s", r.Body)
+					}
+					if len(children) > 0 && children[0].(map[string]interface{})["Id"] != float64(tc.first[i]) {
+						t.Fatalf("wrong search page identity: %s", r.Body)
+					}
+				}
+			}
+		}
+	}
+
 }

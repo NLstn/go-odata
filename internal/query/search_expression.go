@@ -49,6 +49,51 @@ func ParseSearchExpression(query string) *SearchExprNode {
 	return node
 }
 
+// parseStrictSearchExpression validates a nested search expression before
+// loading any rows. 4.01+ admits an incomplete expression as a string literal.
+func parseStrictSearchExpression(raw string, modern bool) (*SearchExprNode, error) {
+	raw = strings.TrimSpace(raw)
+	if modern && strings.HasPrefix(raw, "'") {
+		tokenizer := AcquireTokenizerWithMode(raw, true)
+		defer ReleaseTokenizer(tokenizer)
+		tokens, err := tokenizer.TokenizeAll()
+		if err != nil {
+			return nil, err
+		}
+		if len(tokens) != 2 || tokens[0].Type != TokenString || tokens[1].Type != TokenEOF {
+			return nil, fmt.Errorf("invalid search string literal")
+		}
+		return &SearchExprNode{op: searchOpPhrase, term: tokens[0].Value}, nil
+	}
+	tokens, err := tokenizeSearch(raw, true)
+	if err != nil {
+		return nil, err
+	}
+	parser := &searchParser{tokens: tokens, strict: true}
+	node := parser.parseOr()
+	if node == nil || parser.invalid || parser.peek().typ != sTokEOF || (!modern && !validLegacySearchTerms(node)) {
+		return nil, fmt.Errorf("invalid search expression")
+	}
+	return node, nil
+}
+
+func validLegacySearchTerms(node *SearchExprNode) bool {
+	if node == nil {
+		return true
+	}
+	if node.op == searchOpTerm {
+		if node.term == "AND" || node.term == "OR" || node.term == "NOT" {
+			return false
+		}
+		for _, r := range node.term {
+			if !unicode.IsLetter(r) && !unicode.Is(unicode.Nl, r) {
+				return false
+			}
+		}
+	}
+	return validLegacySearchTerms(node.left) && validLegacySearchTerms(node.right)
+}
+
 // --- tokenizer ---------------------------------------------------------------
 
 type searchTokType int

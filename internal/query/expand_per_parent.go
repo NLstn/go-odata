@@ -128,7 +128,7 @@ func loadManyToManyExpand(db *gorm.DB, parentValues []reflect.Value, navProp *me
 		parentPtr := parent.Addr().Interface()
 		preloadDB := db.Session(&gorm.Session{NewDB: true}).Preload(navProp.Name, func(childDB *gorm.DB) *gorm.DB {
 			opts := stripNestedExpand(*expandOpt)
-			if opts.Count && (opts.Top != nil || opts.Skip != nil) {
+			if opts.Search != "" || (opts.Count && (opts.Top != nil || opts.Skip != nil)) {
 				opts = stripPagination(opts)
 			}
 			return applyExpandCallback(childDB, opts, targetMetadata)
@@ -136,11 +136,15 @@ func loadManyToManyExpand(db *gorm.DB, parentValues []reflect.Value, navProp *me
 		if err := preloadDB.First(parentPtr).Error; err != nil {
 			return err
 		}
-		if expandOpt.Count && (expandOpt.Top != nil || expandOpt.Skip != nil) {
+		if expandOpt.Search != "" || (expandOpt.Count && (expandOpt.Top != nil || expandOpt.Skip != nil)) {
 			children := parent.FieldByName(navProp.Name)
 			if children.IsValid() && children.Kind() == reflect.Slice && children.CanSet() {
-				total := children.Len()
-				children.Set(applyPerParentPagination(children, expandOpt.Skip, expandOpt.Top))
+				matching, err := filterExpandedSearch(children, expandOpt.Search, targetMetadata)
+				if err != nil {
+					return err
+				}
+				total := matching.Len()
+				children.Set(applyPerParentPagination(matching, expandOpt.Skip, expandOpt.Top))
 				ExpandedCountsFromContext(db.Statement.Context).record(expandOpt, parent, children, entityMetadata, targetMetadata, total)
 			}
 		}
@@ -458,7 +462,7 @@ func fetchChildrenByParentKeys(db *gorm.DB, expandOpt ExpandOption, targetMetada
 		allResults = reflect.AppendSlice(allResults, childResults.Elem())
 	}
 
-	return allResults, nil
+	return filterExpandedSearch(allResults, expandOpt.Search, targetMetadata)
 }
 
 func applyParentKeyFilter(db *gorm.DB, constraints []parentReferenceConstraint, parentKeys []parentKey) *gorm.DB {

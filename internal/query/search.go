@@ -36,16 +36,45 @@ func ApplySearch(results interface{}, searchQuery string, entityMetadata *metada
 		return results
 	}
 
-	// Filter results
-	filteredSlice := reflect.MakeSlice(sliceValue.Type(), 0, sliceValue.Len())
+	return filterSearchSlice(sliceValue, expr, searchableProps).Interface()
+}
+
+// filterSearchSlice applies the same configured matching to an already-scoped
+// collection, preserving its ordering and concrete element type.
+func filterSearchSlice(sliceValue reflect.Value, expr *SearchExprNode, props []metadata.PropertyMetadata) reflect.Value {
+	if expr == nil || !sliceValue.IsValid() || sliceValue.Kind() != reflect.Slice {
+		return sliceValue
+	}
+	filtered := reflect.MakeSlice(sliceValue.Type(), 0, sliceValue.Len())
 	for i := 0; i < sliceValue.Len(); i++ {
 		entity := sliceValue.Index(i)
-		if matchesSearchExpr(entity, expr, searchableProps) {
-			filteredSlice = reflect.Append(filteredSlice, entity)
+		if matchesSearchExpr(entity, expr, props) {
+			filtered = reflect.Append(filtered, entity)
 		}
 	}
+	return filtered
+}
 
-	return filteredSlice.Interface()
+func filterExpandedSearch(children reflect.Value, search string, md *metadata.EntityMetadata) (reflect.Value, error) {
+	if search == "" {
+		return children, nil
+	}
+	// The version-specific grammar was already checked by the query parser.
+	expr, err := parseStrictSearchExpression(search, true)
+	if err != nil {
+		return reflect.Value{}, err
+	}
+	return filterSearchSlice(children, expr, SearchableProperties(md)), nil
+}
+
+// HasExpandedSearch reports whether any expanded relation requests a search.
+func HasExpandedSearch(options []ExpandOption) bool {
+	for _, opt := range options {
+		if opt.Search != "" || HasExpandedSearch(opt.Expand) {
+			return true
+		}
+	}
+	return false
 }
 
 // SearchableProperties returns the properties used for $search.
