@@ -145,7 +145,7 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 					h.writeRequestError(w, r, err, http.StatusBadRequest, ErrMsgInvalidQueryOptions)
 					return
 				}
-				if len(options.SelectCollections) > 0 {
+				if options.HasPropertySelectOptions() {
 					if options.Top != nil || options.Skip != nil || options.Filter != nil || options.Count || len(options.OrderBy) > 0 || options.Search != "" || len(options.Expand) > 0 || options.Index || options.SkipToken != nil {
 						h.writeInvalidQueryError(w, r, fmt.Errorf("unsupported entity query options with structural collection selection on single navigation"))
 						return
@@ -154,7 +154,7 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 						h.writeInvalidQueryError(w, r, fmt.Errorf("collection select options require an entity representation"))
 						return
 					}
-					r = response.WithCollectionSelectOptions(r, options)
+					r = response.WithPropertySelectOptions(r, options)
 				}
 				break
 			}
@@ -554,7 +554,7 @@ func (h *EntityHandler) createNavWriteResponse(w http.ResponseWriter, r *http.Re
 		}
 
 		results = h.postgresWireTimes(results, targetMetadata)
-		if len(queryOptions.SelectCollections) > 0 {
+		if queryOptions.HasPropertySelectOptions() {
 			// Use the target-aware writer for property-local options. The
 			// canonical context path is already resolved for the relationship.
 			adapter := newMetadataAdapter(targetMetadata, h.namespaceOrDefault())
@@ -562,7 +562,7 @@ func (h *EntityHandler) createNavWriteResponse(w http.ResponseWriter, r *http.Re
 			if queryOptions.Skip != nil {
 				skip = *queryOptions.Skip
 			}
-			return response.WriteODataCollectionWithNavigationAndSelect(w, response.WithCollectionSelectOptions(r, queryOptions), navigationPath, results, totalCount, nextLink, nil, adapter, queryOptions.Expand, selectedNavigationProps(queryOptions.Select, targetMetadata), targetMetadata, queryOptions.Select, skip)
+			return response.WriteODataCollectionWithNavigationAndSelect(w, response.WithPropertySelectOptions(r, queryOptions), navigationPath, results, totalCount, nextLink, nil, adapter, queryOptions.Expand, selectedNavigationProps(queryOptions.Select, targetMetadata), targetMetadata, queryOptions.Select, skip)
 		}
 		if err := response.WriteODataCollectionWithSelect(w, r, navigationPath, results, totalCount, nextLink, response.ContextProjection(r, queryOptions.Select, queryOptions.Expand)); err != nil {
 			h.logger.Error("Error writing navigation property collection", "error", err)
@@ -929,7 +929,7 @@ func (h *EntityHandler) writeSingleNavigationEntity(w http.ResponseWriter, r *ht
 		navValue = navValue.Elem()
 	}
 
-	if response.HasCollectionSelectOptions(r) {
+	if response.HasPropertySelectOptions(r) {
 		path := h.navigationContextPath(entityKey, navProp, targetMetadata)
 		adapter := newMetadataAdapter(targetMetadata, h.namespaceOrDefault())
 		if err := response.WriteODataEntityFromNavigationPath(w, r, path, targetMetadata.EntitySetName, navData, adapter, targetMetadata); err != nil {

@@ -54,6 +54,12 @@ type QueryOptions = query.QueryOptions
 // its count control information; IncludeValue indicates a separate full-value selection.
 type CollectionSelectOption = query.CollectionSelectOption
 
+// ComplexSelectOption describes validated property-local computation on a single
+// complex value. Overwrite handlers supply authorized, uncomputed complex values;
+// the response serializer evaluates the requested expressions.
+type ComplexSelectOption = query.ComplexSelectOption
+type ComplexSelectExpression = query.ComplexSelectExpression
+
 // CollectionSelectFilter and CollectionSelectSearch are validated, property-local
 // string predicates. The response serializer evaluates them against returned items.
 type CollectionSelectFilter = query.CollectionSelectFilter

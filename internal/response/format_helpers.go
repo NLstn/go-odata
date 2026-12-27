@@ -564,6 +564,9 @@ func buildContextURLWithSelect(r *http.Request, entitySetName string, selectedPr
 // properties. Protocol §10.9–10.10 distinguishes 4.0 from 4.01+ for expansions
 // without nested selection/expansion.
 func ContextProjection(r *http.Request, selected []string, expanded []oquery.ExpandOption) []string {
+	return contextProjection(expanded, complexContextProjection(r, selected), r)
+}
+func contextProjection(expanded []oquery.ExpandOption, selected []string, r *http.Request) []string {
 	if len(expanded) == 0 {
 		return selected
 	}
@@ -572,7 +575,7 @@ func ContextProjection(r *http.Request, selected []string, expanded []oquery.Exp
 		if opt.IsRef {
 			continue
 		}
-		nested := ContextProjection(r, opt.Select, opt.Expand)
+		nested := contextProjection(opt.Expand, opt.Select, r)
 		if len(nested) == 0 && len(opt.Select) == 0 && len(opt.Expand) == 0 && version.GetVersion(r.Context()).Minor == 0 {
 			continue
 		}

@@ -300,15 +300,18 @@ func (h *EntityHandler) parseQueryOptionsByNegotiatedVersion(r *http.Request, en
 		return nil, err
 	}
 
-	if len(queryOptions.SelectCollections) > 0 {
+	if len(queryOptions.SelectComplex) > 0 && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return nil, fmt.Errorf("complex compute select requires a read request")
+	}
+	if queryOptions.HasPropertySelectOptions() {
 		if response.IsAtomFormat(r) {
-			return nil, fmt.Errorf("structural collection select options require JSON responses")
+			return nil, fmt.Errorf("property select options require JSON responses")
 		}
 		if strings.HasSuffix(r.URL.Path, "/$count") || strings.HasSuffix(r.URL.Path, "/$ref") {
-			return nil, fmt.Errorf("structural collection select options require an entity representation")
+			return nil, fmt.Errorf("property select options require an entity representation")
 		}
 		if preference.ParsePrefer(r).TrackChangesRequested {
-			return nil, fmt.Errorf("structural collection select options cannot be combined with track-changes")
+			return nil, fmt.Errorf("property select options cannot be combined with track-changes")
 		}
 	}
 
