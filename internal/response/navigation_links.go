@@ -82,7 +82,7 @@ func processMapEntity(entity reflect.Value, metadata EntityMetadataProvider, exp
 		return nil
 	}
 
-	if counts != nil {
+	if counts != nil || query.HasCycleReferences(expandOptions) {
 		entityMap = maps.Clone(entityMap)
 	}
 

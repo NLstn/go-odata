@@ -249,14 +249,12 @@ func resolveParentReferenceProperty(navProp *metadata.PropertyMetadata, entityMe
 		return nil
 	}
 
-	if len(navProp.ReferentialConstraints) > 0 {
+	if len(navProp.ReferentialConstraints) > 0 && (entityMetadata.EntityType != targetMetadata.EntityType || len(navProp.GormReferenceConstraints) == 0) {
 		return expandCompositeConstraints(navProp.ReferentialConstraints, entityMetadata, targetMetadata)
 	}
 
-	// GormReferenceConstraints is resolved once, at metadata-analysis time,
-	// from GORM's own relationship schema for the case where the gorm tag
-	// doesn't fully describe the constraint (see
-	// metadata.resolveGormReferenceConstraints). Using it here means $expand
+	// GormReferenceConstraints is resolved once from GORM's relationship
+	// schema for implicit and self-referential mappings. Using it here means $expand
 	// never needs to parse the GORM schema itself.
 	if len(navProp.GormReferenceConstraints) > 0 {
 		constraints := make([]parentReferenceConstraint, 0, len(navProp.GormReferenceConstraints))

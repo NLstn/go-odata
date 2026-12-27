@@ -289,6 +289,10 @@ func (h *EntityHandler) validateSchemaVersionBinding(requested string) error {
 }
 
 func (h *EntityHandler) parseQueryOptionsByNegotiatedVersion(r *http.Request, entityMetadata *metadata.EntityMetadata, config *query.ParserConfig) (*query.QueryOptions, error) {
+	// The configured query limits also apply to keyed and related reads.
+	if config == nil {
+		config = h.getParserConfig()
+	}
 	caseInsensitive := isCaseInsensitiveSystemQueryParsingEnabled(r)
 	queryOptions, err := query.ParseQueryOptionsWithConfigAndCaseSensitivity(
 		query.ParseRawQuery(r.URL.RawQuery),
@@ -318,6 +322,14 @@ func (h *EntityHandler) parseQueryOptionsByNegotiatedVersion(r *http.Request, en
 		}
 	}
 
+	if query.HasCycleReferences(queryOptions.Expand) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead || response.IsAtomFormat(r) ||
+			strings.HasSuffix(r.URL.Path, "/$count") || strings.HasSuffix(r.URL.Path, "/$ref") ||
+			preference.ParsePrefer(r).TrackChangesRequested || queryOptions.DeltaToken != nil ||
+			len(queryOptions.Apply) > 0 || queryOptions.Compute != nil || h.metadata.SingletonName != "" {
+			return nil, fmt.Errorf("recursive max expansion requires an ordinary JSON entity read")
+		}
+	}
 	if query.HasExpandedSearch(queryOptions.Expand) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead || response.IsAtomFormat(r) ||
 			strings.HasSuffix(r.URL.Path, "/$count") || strings.HasSuffix(r.URL.Path, "/$ref") ||

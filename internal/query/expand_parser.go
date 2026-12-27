@@ -2,7 +2,6 @@ package query
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/nlstn/go-odata/internal/metadata"
@@ -30,19 +29,27 @@ func parseExpandWithConfig(expandStr string, entityMetadata *metadata.EntityMeta
 	type expandPart struct {
 		value    string
 		wildcard bool
+		levels   int
 	}
 	expandedParts := make([]expandPart, 0, len(parts))
 	for _, part := range parts {
 		trimmed := strings.TrimSpace(part)
-		if trimmed == "*" || trimmed == "*/$ref" {
+		levels, isLevels, err := parseWildcardLevels(trimmed, caseInsensitive)
+		if err != nil {
+			return nil, err
+		}
+		if trimmed == "*" || trimmed == "*/$ref" || isLevels {
 			if entityMetadata == nil {
 				// Without metadata we cannot enumerate navigation properties
 				return nil, fmt.Errorf("wildcard $expand requires entity metadata to resolve navigation properties")
 			}
 			suffix := strings.TrimPrefix(trimmed, "*")
+			if isLevels {
+				suffix = ""
+			}
 			for _, prop := range entityMetadata.Properties {
 				if prop.IsNavigationProp {
-					expandedParts = append(expandedParts, expandPart{value: prop.JsonName + suffix, wildcard: true})
+					expandedParts = append(expandedParts, expandPart{value: prop.JsonName + suffix, wildcard: true, levels: levels})
 				}
 			}
 		} else {
@@ -53,6 +60,7 @@ func parseExpandWithConfig(expandStr string, entityMetadata *metadata.EntityMeta
 	result := make([]ExpandOption, 0, len(expandedParts))
 	seen := make(map[string]int, len(expandedParts))
 	wildcardEntries := make(map[string]bool)
+	wildcardDepths := make(map[int]int)
 
 	for _, part := range expandedParts {
 		if part.value == "" {
@@ -74,15 +82,24 @@ func parseExpandWithConfig(expandStr string, entityMetadata *metadata.EntityMeta
 			if wildcardEntries[name] {
 				result[index] = expand
 				wildcardEntries[name] = false
+				delete(wildcardDepths, index)
 				continue
 			}
 			return nil, fmt.Errorf("duplicate explicit expand path %q", name)
 		}
 		seen[name] = len(result)
+		if part.levels != 0 {
+			wildcardDepths[len(result)] = part.levels
+		}
 		wildcardEntries[name] = part.wildcard
 		result = append(result, expand)
 	}
 
+	if len(wildcardDepths) > 0 {
+		if err := attachWildcardLevels(result, wildcardDepths, entityMetadata, maxExpandLevels(config)-currentDepth); err != nil {
+			return nil, err
+		}
+	}
 	return result, nil
 }
 
@@ -273,7 +290,7 @@ func parseNestedExpandOptionsCoreWithConfig(expand *ExpandOption, optionsStr str
 		key := strings.TrimSpace(part[:eqIdx])
 		value := strings.TrimSpace(part[eqIdx+1:])
 		if caseInsensitive {
-			key = normalizeQueryOptionKey(key)
+			key = normalizeExpandOptionKey(key)
 		}
 		key = strings.ToLower(key)
 		if expand.CountOnly && key != "$filter" && key != "$search" {
@@ -308,7 +325,7 @@ func parseNestedExpandOptionsCoreWithConfig(expand *ExpandOption, optionsStr str
 		value := strings.TrimSpace(part[eqIdx+1:])
 		normalizedKey := key
 		if caseInsensitive {
-			normalizedKey = normalizeQueryOptionKey(key)
+			normalizedKey = normalizeExpandOptionKey(key)
 		}
 
 		switch strings.ToLower(normalizedKey) {
@@ -459,21 +476,11 @@ func parseNestedExpandOptionsCoreWithConfig(expand *ExpandOption, optionsStr str
 				return errNestedCountInvalid
 			}
 		case "$levels":
-			// Parse $levels option (positive integer or "max")
-			if strings.ToLower(value) == "max" {
-				// Use -1 as a sentinel value for "max"
-				maxLevels := -1
-				expand.Levels = &maxLevels
-			} else {
-				levels, err := strconv.Atoi(value)
-				if err != nil {
-					return errNestedLevelsMustBeIntOrMax
-				}
-				if levels < 1 {
-					return errNestedLevelsMustBeIntOrMax
-				}
-				expand.Levels = &levels
+			levels, err := parseLevelsValue(value)
+			if err != nil {
+				return err
 			}
+			expand.Levels = &levels
 		default:
 			return fmt.Errorf("unsupported nested $expand option: %s", key)
 		}
