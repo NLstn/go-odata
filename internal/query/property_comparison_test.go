@@ -136,6 +136,9 @@ func TestPropertyToPropertyComparisonParsing(t *testing.T) {
 		t.Errorf("Expected value 'Cost', got '%s'", valueStr)
 	}
 
+	if filterExpr.ValueType != FilterValueProperty {
+		t.Errorf("expected explicit property operand, got %q", filterExpr.ValueType)
+	}
 	if filterExpr.Operator != OpGreaterThan {
 		t.Errorf("Expected operator gt, got %s", filterExpr.Operator)
 	}

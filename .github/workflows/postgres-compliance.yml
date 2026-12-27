@@ -84,7 +84,7 @@ jobs:
         echo "Started complianceserver (pid $!)"
 
     - name: Run compliance suite
-      uses: NLstn/odata-compliance-suite@04227343d43e43a3f2592feb7e148a1c8cb0e97d # Recursive expansion regressions
+      uses: NLstn/odata-compliance-suite@98b5c997a7ab8f56395c7af4059cd46a9fb266d0 # Filter operand identity regressions
       with:
         server: http://localhost:9090
         timeout: 60
@@ -100,7 +100,7 @@ jobs:
         echo "Started non-UTC PostgreSQL session (pid $!)"
 
     - name: Verify DateTimeOffset with a non-UTC PostgreSQL session
-      uses: NLstn/odata-compliance-suite@04227343d43e43a3f2592feb7e148a1c8cb0e97d # Recursive expansion regressions
+      uses: NLstn/odata-compliance-suite@98b5c997a7ab8f56395c7af4059cd46a9fb266d0 # Filter operand identity regressions
       with:
         server: http://localhost:9091
         pattern: 11.3.2_filter_date_functions

@@ -1080,7 +1080,18 @@ func evaluateMapFilterExpression(row map[string]interface{}, expr *query.FilterE
 		return false
 	}
 
-	result := evaluateFilterComparison(left, expr.Operator, expr.Value)
+	right := expr.Value
+	if expr.ValueType == query.FilterValueProperty {
+		name, ok := expr.Value.(string)
+		if !ok {
+			return false
+		}
+		right, ok = getNestedMapValueCaseInsensitive(row, name)
+		if !ok {
+			return false
+		}
+	}
+	result := evaluateFilterComparison(left, expr.Operator, right)
 	if expr.IsNot {
 		return !result
 	}

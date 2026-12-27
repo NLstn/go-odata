@@ -338,6 +338,17 @@ func main() {
 }
 ```
 
+When evaluating a parsed `FilterExpression`, a string `Value` is a literal
+unless `ValueType == odata.FilterValueProperty`. That marker identifies the
+right-hand property in a property-to-property comparison. Do not infer
+property references by matching literal text to model field names. Native
+queries use the database for property-to-property predicates when the
+literal-only snapshot cache cannot evaluate them. Previously, manually constructed
+filters could implicitly treat a string matching a property name as a column
+reference; use the explicit marker instead. String literals in URLs must be
+single-quoted. Right-hand navigation paths and property-to-property lambda
+predicates are not supported.
+
 ## Query Options
 
 Virtual entities support the same OData query options as regular entities ($filter, $select, $expand, etc.). The parsed query options are available in the `OverwriteContext` parameter, allowing you to apply them to your custom data source:
