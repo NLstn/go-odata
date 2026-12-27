@@ -34,14 +34,15 @@ func parseExpandWithConfig(expandStr string, entityMetadata *metadata.EntityMeta
 	expandedParts := make([]expandPart, 0, len(parts))
 	for _, part := range parts {
 		trimmed := strings.TrimSpace(part)
-		if trimmed == "*" {
+		if trimmed == "*" || trimmed == "*/$ref" {
 			if entityMetadata == nil {
 				// Without metadata we cannot enumerate navigation properties
-				return nil, fmt.Errorf("$expand=* requires entity metadata to resolve navigation properties")
+				return nil, fmt.Errorf("wildcard $expand requires entity metadata to resolve navigation properties")
 			}
+			suffix := strings.TrimPrefix(trimmed, "*")
 			for _, prop := range entityMetadata.Properties {
 				if prop.IsNavigationProp {
-					expandedParts = append(expandedParts, expandPart{value: prop.JsonName, wildcard: true})
+					expandedParts = append(expandedParts, expandPart{value: prop.JsonName + suffix, wildcard: true})
 				}
 			}
 		} else {
@@ -75,9 +76,7 @@ func parseExpandWithConfig(expandStr string, entityMetadata *metadata.EntityMeta
 				wildcardEntries[name] = false
 				continue
 			}
-			if result[index].HasPropertySelectOptions() || expand.HasPropertySelectOptions() {
-				return nil, fmt.Errorf("duplicate expand path %q with property select options", name)
-			}
+			return nil, fmt.Errorf("duplicate explicit expand path %q", name)
 		}
 		seen[name] = len(result)
 		wildcardEntries[name] = part.wildcard
