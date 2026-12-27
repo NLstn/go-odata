@@ -300,6 +300,15 @@ func (h *EntityHandler) parseQueryOptionsByNegotiatedVersion(r *http.Request, en
 		return nil, err
 	}
 
+	if len(query.SelectedOperations(queryOptions.Select)) > 0 {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead || response.IsAtomFormat(r) ||
+			strings.HasSuffix(r.URL.Path, "/$count") || strings.HasSuffix(r.URL.Path, "/$ref") ||
+			preference.ParsePrefer(r).TrackChangesRequested || queryOptions.DeltaToken != nil ||
+			len(queryOptions.Apply) > 0 || queryOptions.Compute != nil {
+			return nil, fmt.Errorf("operation selection requires an ordinary JSON entity read")
+		}
+	}
+
 	if queryOptions.HasPropertySelectOptions() && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return nil, fmt.Errorf("property select options require a read request")
 	}

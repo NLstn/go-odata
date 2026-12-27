@@ -1049,6 +1049,7 @@ func (s *Service) RegisterEntity(entity interface{}, cacheConfigs ...EntityCache
 	handler.SetNamespace(s.namespace)
 	handler.SetEntitiesMetadata(s.entities)
 	handler.SetEntityHandlers(s.handlers)
+	handler.SetOperationDefinitions(s.actions, s.functions)
 	handler.SetDeltaTracker(s.deltaTracker)
 	handler.SetFTSManager(s.ftsManager)
 	handler.SetPolicy(s.policy)
@@ -1183,6 +1184,7 @@ func (s *Service) RegisterSingleton(entity interface{}, singletonName string) er
 	handler.SetNamespace(s.namespace)
 	handler.SetEntitiesMetadata(s.entities)
 	handler.SetEntityHandlers(s.handlers)
+	handler.SetOperationDefinitions(s.actions, s.functions)
 	handler.SetFTSManager(s.ftsManager)
 	handler.SetPolicy(s.policy)
 	handler.SetKeyGeneratorResolver(func(name string) (func(context.Context) (interface{}, error), bool) {
@@ -1282,6 +1284,7 @@ func (s *Service) RegisterVirtualEntity(entity interface{}) error {
 	handler.SetNamespace(s.namespace)
 	handler.SetEntitiesMetadata(s.entities)
 	handler.SetEntityHandlers(s.handlers)
+	handler.SetOperationDefinitions(s.actions, s.functions)
 	handler.SetFTSManager(s.ftsManager)
 	handler.SetPolicy(s.policy)
 	handler.SetKeyGeneratorResolver(func(name string) (func(context.Context) (interface{}, error), bool) {
@@ -1342,6 +1345,7 @@ func (s *Service) RegisterDynamicEntity(definition EntityDefinition, overwrite *
 	handler.SetNamespace(s.namespace)
 	handler.SetEntitiesMetadata(s.entities)
 	handler.SetEntityHandlers(s.handlers)
+	handler.SetOperationDefinitions(s.actions, s.functions)
 	handler.SetFTSManager(s.ftsManager)
 	handler.SetPolicy(s.policy)
 	handler.SetKeyGeneratorResolver(func(name string) (func(context.Context) (interface{}, error), bool) {

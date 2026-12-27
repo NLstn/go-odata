@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"gorm.io/gorm"
 )
@@ -363,6 +364,12 @@ func ParseFunctionParameters(r *http.Request, paramDefs []ParameterDefinition, s
 	// e.g., /FunctionName?param1=value1&param2=value2
 	query := r.URL.Query()
 
+	for key, values := range query {
+		if strings.HasPrefix(key, "@") && len(values) != 1 {
+			return nil, fmt.Errorf("parameter alias %q must have exactly one value", key)
+		}
+	}
+
 	bodyParams := queryBodyParams(r)
 	// Validate and convert parameters.
 	for _, paramDef := range paramDefs {
@@ -398,6 +405,25 @@ func ParseFunctionParameters(r *http.Request, paramDefs []ParameterDefinition, s
 			continue
 		}
 
+		value, err = resolveFunctionParameterAlias(value, query)
+		if err != nil {
+			return nil, err
+		}
+		// In the advertised CSDL a required parameter is non-nullable.
+		// JSON unmarshaling null into a scalar silently yields zero; do
+		// not fabricate that value for a missing alias or explicit null.
+		if strings.EqualFold(strings.TrimSpace(value), "null") {
+			if paramDef.Required {
+				return nil, fmt.Errorf("required parameter %q cannot be null", paramDef.Name)
+			}
+			if paramDef.Type != nil && (paramDef.Type.Kind() == reflect.Pointer || paramDef.Type.Kind() == reflect.Map || paramDef.Type.Kind() == reflect.Slice || paramDef.Type.Kind() == reflect.Interface) {
+				params[paramDef.Name] = reflect.Zero(paramDef.Type).Interface()
+			} else {
+				params[paramDef.Name] = nil
+			}
+			continue
+		}
+
 		converted, err := convertStringToType(value, paramDef.Type)
 		if err != nil {
 			return nil, fmt.Errorf("parameter '%s' has invalid value: %w", paramDef.Name, err)
@@ -415,6 +441,40 @@ func ParseFunctionParameters(r *http.Request, paramDefs []ParameterDefinition, s
 	}
 
 	return params, nil
+}
+
+// resolveFunctionParameterAlias resolves only a standalone unquoted alias.
+// The ordinary literal decoder still validates and converts the typed value.
+// A missing alias has the OData null value; a definition is not an expression
+// evaluator and cannot recursively substitute another alias.
+func resolveFunctionParameterAlias(value string, query url.Values) (string, error) {
+	alias := strings.TrimSpace(value)
+	if !strings.HasPrefix(alias, "@") {
+		return value, nil
+	}
+	if len(alias) < 2 || len([]rune(alias[1:])) > 128 {
+		return "", fmt.Errorf("invalid function parameter alias")
+	}
+	for i, ch := range alias[1:] {
+		if ch == '_' || unicode.IsLetter(ch) || unicode.In(ch, unicode.Nl) {
+			continue
+		}
+		if i > 0 && (unicode.IsDigit(ch) || unicode.IsMark(ch) || unicode.In(ch, unicode.Pc, unicode.Cf)) {
+			continue
+		}
+		return "", fmt.Errorf("invalid function parameter alias %q", alias)
+	}
+	values, ok := query[alias]
+	if !ok {
+		return "null", nil
+	}
+	if len(values) != 1 {
+		return "", fmt.Errorf("parameter alias %q must have exactly one value", alias)
+	}
+	if strings.HasPrefix(strings.TrimSpace(values[0]), "@") {
+		return "", fmt.Errorf("a function parameter alias requires a literal value")
+	}
+	return values[0], nil
 }
 
 // decodeJSONToType converts a JSON raw message into the expected Go type using reflection.
@@ -909,6 +969,9 @@ func ResolveFunctionOverload(r *http.Request, candidates []*FunctionDefinition, 
 		providedParams[k] = v
 	}
 	for k := range query {
+		if strings.HasPrefix(k, "@") || strings.HasPrefix(k, "$") {
+			continue
+		}
 		if _, exists := providedParams[k]; !exists {
 			providedParams[k] = query.Get(k)
 		}
