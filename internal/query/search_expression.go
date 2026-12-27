@@ -1,6 +1,10 @@
 package query
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+	"unicode"
+)
 
 // searchOp is the type of node in a parsed $search expression tree.
 type searchOp int
@@ -36,7 +40,11 @@ func ParseSearchExpression(query string) *SearchExprNode {
 	if query == "" {
 		return nil
 	}
-	p := &searchParser{tokens: tokenizeSearch(query)}
+	tokens, err := tokenizeSearch(query, false)
+	if err != nil {
+		return nil
+	}
+	p := &searchParser{tokens: tokens}
 	node := p.parseOr()
 	return node
 }
@@ -61,15 +69,21 @@ type searchTok struct {
 	text string
 }
 
-func tokenizeSearch(input string) []searchTok {
+func tokenizeSearch(input string, strict bool) ([]searchTok, error) {
 	runes := []rune(input)
 	n := len(runes)
 	var toks []searchTok
 	i := 0
+	space := func(r rune) bool {
+		if strict {
+			return unicode.IsSpace(r)
+		}
+		return r == ' '
+	}
 
 	for i < n {
 		// skip spaces
-		for i < n && runes[i] == ' ' {
+		for i < n && space(runes[i]) {
 			i++
 		}
 		if i >= n {
@@ -91,16 +105,22 @@ func tokenizeSearch(input string) []searchTok {
 				i++
 			}
 			phrase := string(runes[start:i])
+			if strict && (i == n || phrase == "") {
+				return nil, fmt.Errorf("invalid search phrase")
+			}
 			if i < n {
 				i++ // skip closing "
 			}
 			toks = append(toks, searchTok{typ: sTokPhrase, text: phrase})
 		default:
 			start := i
-			for i < n && runes[i] != ' ' && runes[i] != '(' && runes[i] != ')' && runes[i] != '"' {
+			for i < n && !space(runes[i]) && runes[i] != '(' && runes[i] != ')' && runes[i] != '"' {
 				i++
 			}
 			word := string(runes[start:i])
+			if strict && strings.HasPrefix(word, "'") {
+				return nil, fmt.Errorf("invalid search word")
+			}
 			switch word {
 			case "AND":
 				toks = append(toks, searchTok{typ: sTokAND, text: word})
@@ -115,14 +135,16 @@ func tokenizeSearch(input string) []searchTok {
 	}
 
 	toks = append(toks, searchTok{typ: sTokEOF})
-	return toks
+	return toks, nil
 }
 
 // --- recursive descent parser ------------------------------------------------
 
 type searchParser struct {
-	tokens []searchTok
-	pos    int
+	tokens  []searchTok
+	pos     int
+	strict  bool
+	invalid bool
 }
 
 func (p *searchParser) peek() searchTok {
@@ -216,11 +238,24 @@ func (p *searchParser) parsePrimary() *SearchExprNode {
 	case sTokTerm:
 		p.consume()
 		return &SearchExprNode{op: searchOpTerm, term: tok.text}
+	case sTokAND, sTokOR:
+		// ABNF allows keyword words in primary positions; their
+		// Boolean interpretation depends on position.
+		if p.strict {
+			p.consume()
+			return &SearchExprNode{op: searchOpTerm, term: tok.text}
+		}
+		return nil
 	case sTokLParen:
 		p.consume() // eat '('
 		inner := p.parseOr()
 		if p.peek().typ == sTokRParen {
 			p.consume() // eat ')'
+			if p.strict && inner == nil {
+				p.invalid = true
+			}
+		} else if p.strict {
+			p.invalid = true
 		}
 		return inner
 	default:

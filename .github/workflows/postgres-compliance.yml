@@ -84,7 +84,7 @@ jobs:
         echo "Started complianceserver (pid $!)"
 
     - name: Run compliance suite
-      uses: NLstn/odata-compliance-suite@efd8021541538e29fe90f943772f781a2f550d5e # Structural collection select regression tests
+      uses: NLstn/odata-compliance-suite@4e5437601d42912d970c0bf76a9c05398c36652b # Structural collection filter and search regressions
       with:
         server: http://localhost:9090
         timeout: 60
@@ -100,7 +100,7 @@ jobs:
         echo "Started non-UTC PostgreSQL session (pid $!)"
 
     - name: Verify DateTimeOffset with a non-UTC PostgreSQL session
-      uses: NLstn/odata-compliance-suite@efd8021541538e29fe90f943772f781a2f550d5e # Structural collection select regression tests
+      uses: NLstn/odata-compliance-suite@4e5437601d42912d970c0bf76a9c05398c36652b # Structural collection filter and search regressions
       with:
         server: http://localhost:9091
         pattern: 11.3.2_filter_date_functions

@@ -125,6 +125,22 @@ func TestStructuralCollectionSelectRespectsReadHooksAndDoesNotMutateSnapshot(t *
 					if _, ok := redacted["Labels@odata.count"]; ok {
 						t.Fatalf("redacted count leaked %v", redacted)
 					}
+					filteredExpr := "Labels($filter=$it ne 'zeta';$search=alpha OR visible;$top=1;$count=true)"
+					filtered := read(single, filteredExpr, "")
+					if !reflect.DeepEqual(filtered["Labels"], []interface{}{"alpha"}) || filtered["Labels@odata.count"] != float64(1) {
+						t.Fatalf("wrong filtered page %v", filtered)
+					}
+					filteredReplacement := read(single, filteredExpr, "replaced")
+					if !reflect.DeepEqual(filteredReplacement["Labels"], []interface{}{"visible"}) || filteredReplacement["Labels@odata.count"] != float64(1) {
+						t.Fatalf("property predicate did not use authorized replacement %v", filteredReplacement)
+					}
+					filteredRedacted := read(single, filteredExpr, "redacted")
+					if _, ok := filteredRedacted["Labels"]; ok {
+						t.Fatalf("redacted property leaked %v", filteredRedacted)
+					}
+					if _, ok := filteredRedacted["Labels@odata.count"]; ok {
+						t.Fatalf("redacted count leaked %v", filteredRedacted)
+					}
 					final := read(single, "Labels", "")
 					if !reflect.DeepEqual(final["Labels"], baseline["Labels"]) {
 						t.Fatalf("projection mutated stored/snapshot collection %v", final)

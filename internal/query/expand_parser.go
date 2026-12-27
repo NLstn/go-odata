@@ -71,58 +71,87 @@ func splitWithDelimiter(input string, delimiter byte) ([]string, error) {
 	result := make([]string, 0)
 	var current strings.Builder
 	depth := 0
-	inString := false
-
+	var quote byte
+	searchDepth, searchStart := -1, 0
 	for i := 0; i < len(input); i++ {
 		ch := input[i]
-		if ch == '\'' {
-			if inString {
-				if i+1 < len(input) && input[i+1] == '\'' {
-					current.WriteByte(ch)
-					current.WriteByte(ch)
+		if quote != 0 {
+			current.WriteByte(ch)
+			if ch == quote {
+				if quote == '\'' && i+1 < len(input) && input[i+1] == '\'' {
+					current.WriteByte(input[i+1])
 					i++
 					continue
 				}
-				inString = false
-			} else {
-				inString = true
+				quote = 0
 			}
-			current.WriteByte(ch)
 			continue
 		}
-
-		if !inString && ch == '(' {
+		switch {
+		case ch == '=' && searchDepth < 0 && isNestedSearchName(input[:i]):
+			searchDepth, searchStart = depth, i+1
+			current.WriteByte(ch)
+		case ch == '\'' && searchDepth >= 0 && strings.TrimSpace(input[searchStart:i]) != "":
+			// searchWord permits apostrophes after the first character.
+			// A single quote only opens a type-ahead string at the start
+			// of a search value; quotes in filters retain their meaning.
+			current.WriteByte(ch)
+		case ch == '\'' || ch == '"':
+			quote = ch
+			current.WriteByte(ch)
+		case ch == '(':
 			depth++
 			current.WriteByte(ch)
-		} else if !inString && ch == ')' {
+		case ch == ')':
+			if searchDepth == depth {
+				searchDepth = -1
+			}
 			if depth == 0 {
 				return nil, errInvalidExpandSyntaxUnexpectedParen
 			}
 			depth--
 			current.WriteByte(ch)
-		} else if !inString && ch == delimiter && depth == 0 {
+		case ch == ';' && depth == searchDepth && (delimiter != ';' || depth != 0):
+			searchDepth = -1
+			current.WriteByte(ch)
+		case ch == delimiter && depth == 0:
+			if depth == searchDepth {
+				searchDepth = -1
+			}
 			if current.Len() != 0 {
 				result = append(result, current.String())
 			}
 			current.Reset()
-		} else {
+		default:
 			current.WriteByte(ch)
 		}
 	}
-
-	if inString {
+	if quote != 0 {
 		return nil, errInvalidExpandSyntaxMissingQuote
 	}
-
 	if depth != 0 {
 		return nil, errInvalidExpandSyntaxMissingParen
 	}
-
 	if current.Len() != 0 {
 		result = append(result, current.String())
 	}
-
 	return result, nil
+}
+
+// isNestedSearchName recognizes the preceding option name at a query-option
+// boundary, not a search word that happens to contain an equals sign.
+func isNestedSearchName(prefix string) bool {
+	prefix = strings.TrimRight(prefix, " \t\n\r")
+	for _, name := range []string{"$search", "search"} {
+		if len(prefix) < len(name) || !strings.EqualFold(prefix[len(prefix)-len(name):], name) {
+			continue
+		}
+		before := strings.TrimRight(prefix[:len(prefix)-len(name)], " \t\n\r")
+		if before == "" || before[len(before)-1] == '(' || before[len(before)-1] == ';' {
+			return true
+		}
+	}
+	return false
 }
 
 // parseSingleExpandCoreWithConfig parses a single expand option with depth tracking
@@ -373,70 +402,7 @@ func parseNestedExpandOptionsCoreWithConfig(expand *ExpandOption, optionsStr str
 // splitExpandOptionsParts splits nested expand options by top-level semicolons,
 // handling nested parentheses and quoted string literals.
 func splitExpandOptionsParts(optionsStr string) ([]string, error) {
-	result := make([]string, 0)
-	var current strings.Builder
-	depth := 0
-	inString := false
-
-	for i := 0; i < len(optionsStr); i++ {
-		ch := optionsStr[i]
-
-		if ch == '\'' {
-			if inString {
-				if i+1 < len(optionsStr) && optionsStr[i+1] == '\'' {
-					current.WriteByte(ch)
-					current.WriteByte(ch)
-					i++
-					continue
-				}
-				inString = false
-			} else {
-				inString = true
-			}
-
-			current.WriteByte(ch)
-			continue
-		}
-
-		if !inString && ch == '(' {
-			depth++
-			current.WriteByte(ch)
-			continue
-		}
-
-		if !inString && ch == ')' {
-			if depth == 0 {
-				return nil, errInvalidExpandSyntaxUnexpectedParen
-			}
-			depth--
-			current.WriteByte(ch)
-			continue
-		}
-
-		if !inString && ch == ';' && depth == 0 {
-			if current.Len() != 0 {
-				result = append(result, current.String())
-			}
-			current.Reset()
-			continue
-		}
-
-		current.WriteByte(ch)
-	}
-
-	if inString {
-		return nil, errInvalidExpandSyntaxMissingQuote
-	}
-
-	if depth != 0 {
-		return nil, errInvalidExpandSyntaxMissingParen
-	}
-
-	if current.Len() != 0 {
-		result = append(result, current.String())
-	}
-
-	return result, nil
+	return splitWithDelimiter(optionsStr, ';')
 }
 
 func validateExpandSelect(selectedProps []string, entityMetadata *metadata.EntityMetadata, computedAliases map[string]bool) error {

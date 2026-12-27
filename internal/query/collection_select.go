@@ -9,7 +9,7 @@ import (
 // parseCollectionSelectItem parses the property-local options supported for
 // primitive string collections. These are deliberately separate from parent
 // paging and navigation expansion. Other select options fail explicitly.
-func parseCollectionSelectItem(raw, property string) (CollectionSelectOption, error) {
+func parseCollectionSelectItem(raw, property string, maxIn int) (CollectionSelectOption, error) {
 	result := CollectionSelectOption{Property: property}
 	parts, err := splitExpandOptionsParts(raw)
 	if err != nil {
@@ -28,6 +28,16 @@ func parseCollectionSelectItem(raw, property string) (CollectionSelectOption, er
 		}
 		switch key {
 		case "$top", "$skip", "$count":
+		case "$filter":
+			result.Filter, err = parseCollectionSelectFilter(value, maxIn)
+			if err != nil {
+				return result, err
+			}
+		case "$search":
+			result.Search, err = parseCollectionSelectSearch(value)
+			if err != nil {
+				return result, err
+			}
 		case "$orderby":
 			fields := strings.Fields(value)
 			if len(fields) < 1 || len(fields) > 2 || !strings.EqualFold(fields[0], "$it") {
