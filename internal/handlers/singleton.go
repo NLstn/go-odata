@@ -95,7 +95,7 @@ func (h *EntityHandler) handleGetSingleton(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Write the singleton entity response
-	h.writeEntityResponseWithETag(w, r, result, "", http.StatusOK, queryOptions.Expand, queryOptions.Select)
+	h.writeEntityResponseWithETag(w, response.WithCollectionSelectOptions(r, queryOptions), result, "", http.StatusOK, queryOptions.Expand, queryOptions.Select)
 }
 
 // handlePatchSingleton handles PATCH requests for singleton entities (partial update)

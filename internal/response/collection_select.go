@@ -1,0 +1,171 @@
+package response
+
+import (
+	"context"
+	"encoding"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/nlstn/go-odata/internal/query"
+)
+
+type collectionSelectContextKey struct{}
+type collectionSelectContext struct {
+	options  []query.CollectionSelectOption
+	selected []string
+}
+
+// WithCollectionSelectOptions passes validated property-local options to the
+// response writers. Never reparse them in the serialization phase.
+func WithCollectionSelectOptions(r *http.Request, options *query.QueryOptions) *http.Request {
+	if options == nil || len(options.SelectCollections) == 0 {
+		return r
+	}
+	return r.WithContext(context.WithValue(r.Context(), collectionSelectContextKey{}, collectionSelectContext{options.SelectCollections, options.Select}))
+}
+func collectionSelectOptions(r *http.Request) []query.CollectionSelectOption {
+	if selection, ok := r.Context().Value(collectionSelectContextKey{}).(collectionSelectContext); ok {
+		return selection.options
+	}
+	return nil
+}
+
+func collectionSelectProjection(r *http.Request) []string {
+	if selection, ok := r.Context().Value(collectionSelectContextKey{}).(collectionSelectContext); ok {
+		return selection.selected
+	}
+	return nil
+}
+
+// HasCollectionSelectOptions reports whether the validated response-local options are present.
+func HasCollectionSelectOptions(r *http.Request) bool { return len(collectionSelectOptions(r)) > 0 }
+
+// collectionStrings uses the JSON representation of a declared string
+// collection, preserving custom collection marshalers and never taking
+// ownership of a data source's or hook's slice.
+func collectionStrings(value interface{}) ([]string, error) {
+	if value == nil {
+		return []string{}, nil
+	}
+	v := reflect.ValueOf(value)
+	for v.IsValid() && (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) {
+		if v.IsNil() {
+			return []string{}, nil
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Slice && v.Kind() != reflect.Array {
+		return nil, fmt.Errorf("expected a collection of strings")
+	}
+	result := make([]string, 0, v.Len())
+	// Honor JSON marshalers instead of reading their underlying unredacted fields.
+	_, customJSON := value.(json.Marshaler)
+	_, customText := value.(encoding.TextMarshaler)
+	// Only the plain string element representation is safe to read
+	// directly. Hook-provided custom values use their JSON wire shape.
+	if customJSON || customText || v.Type().Elem() != reflect.TypeFor[string]() {
+		b, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		var wire []interface{}
+		if err = json.Unmarshal(b, &wire); err != nil {
+			return nil, err
+		}
+		for _, item := range wire {
+			display, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("expected a non-null string collection member")
+			}
+			result = append(result, display)
+		}
+		return result, nil
+	}
+	for i := 0; i < v.Len(); i++ {
+		result = append(result, v.Index(i).String())
+	}
+	return result, nil
+}
+
+// ApplyCollectionSelectOptions operates only on the already materialized
+// response representation. An absent (e.g. redacted) property stays absent.
+// Count uses the collection size before local top/skip.
+func ApplyCollectionSelectOptions(r *http.Request, object interface{}) error {
+	options := collectionSelectOptions(r)
+	if len(options) == 0 {
+		return nil
+	}
+	var values map[string]interface{}
+	var set func(string, interface{})
+	switch obj := object.(type) {
+	case *OrderedMap:
+		values, set = obj.ToMap(), obj.Set
+	case map[string]interface{}:
+		values = obj
+		set = func(k string, v interface{}) { obj[k] = v }
+	default:
+		return fmt.Errorf("cannot apply collection select options to %T", object)
+	}
+	for _, option := range options {
+		raw, exists := values[option.Property]
+		if !exists {
+			continue
+		}
+		values, err := collectionStrings(raw)
+		if err != nil {
+			return fmt.Errorf("collection %q: %w", option.Property, err)
+		}
+		count := int64(len(values))
+		if option.OrderBy != nil {
+			slices.SortFunc(values, func(a, b string) int {
+				if option.OrderBy.Descending {
+					return strings.Compare(b, a)
+				}
+				return strings.Compare(a, b)
+			})
+		}
+		if option.Skip != nil {
+			if *option.Skip < 0 {
+				return fmt.Errorf("invalid collection skip")
+			}
+			values = values[min(*option.Skip, len(values)):]
+		}
+		if option.Top != nil {
+			if *option.Top < 0 {
+				return fmt.Errorf("invalid collection top")
+			}
+			values = values[:min(*option.Top, len(values))]
+		}
+		if option.Count {
+			key := option.Property + "@odata.count"
+			// OrderedMap is serialized in insertion order. Put count before value
+			// where the property already exists.
+			if obj, ok := object.(*OrderedMap); ok {
+				obj.InsertAfter("", key, countValue(r, count))
+				obj.Delete(option.Property)
+			} else {
+				set(key, countValue(r, count))
+			}
+		}
+		set(option.Property, values)
+	}
+	return nil
+}
+
+// applyCollectionSelectToItems rewrites only the response maps prepared by
+// addNavigationLinks; that writer copies any maps supplied by data sources or hooks.
+func applyCollectionSelectToItems(r *http.Request, items []interface{}) error {
+	if len(collectionSelectOptions(r)) == 0 {
+		return nil
+	}
+	for _, obj := range items {
+		if err := ApplyCollectionSelectOptions(r, obj); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -88,7 +88,7 @@ func (h *EntityHandler) collectionResponseWriter(w http.ResponseWriter, r *http.
 
 		results = h.postgresWireTimes(results, h.metadata)
 		metadataProvider := h.getMetadataAdapter()
-		if err := response.WriteODataCollectionWithNavigationAndSelect(w, r, h.metadata.EntitySetName, results, totalCount, nextLink, deltaLink, metadataProvider, queryOptions.Expand, selectedNavProps, h.metadata, contextProps, skip); err != nil {
+		if err := response.WriteODataCollectionWithNavigationAndSelect(w, response.WithCollectionSelectOptions(r, queryOptions), h.metadata.EntitySetName, results, totalCount, nextLink, deltaLink, metadataProvider, queryOptions.Expand, selectedNavProps, h.metadata, contextProps, skip); err != nil {
 			h.logger.Error("Error writing OData response", "error", err)
 		}
 

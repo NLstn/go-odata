@@ -12,6 +12,7 @@ import (
 // QueryOptions contains all standard OData v4.01 query options:
 //   - Filter: $filter expression for filtering entities
 //   - Select: $select properties to include in response
+//   - SelectCollections: structural collection-local response options; return the unpaged property values
 //   - Expand: $expand navigation properties to include
 //   - OrderBy: $orderby sorting specification
 //   - Top: $top maximum number of entities to return
@@ -47,6 +48,10 @@ import (
 //	    // ... fetch and return data
 //	}
 type QueryOptions = query.QueryOptions
+
+// CollectionSelectOption describes property-local paging, ordering and counts
+// applied by the response serializer to the returned structural collection.
+type CollectionSelectOption = query.CollectionSelectOption
 
 // FilterExpression re-exports the parsed $filter expression type for external consumers.
 type FilterExpression = query.FilterExpression
