@@ -133,10 +133,14 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 	// property-local options are never silently dropped.
 	if !navProp.NavigationIsArray || targetKey != "" {
 		for key, vals := range query.ParseRawQuery(r.URL.RawQuery) {
-			if !strings.EqualFold(strings.TrimPrefix(key, "$"), "select") {
+			option := strings.ToLower(strings.TrimPrefix(key, "$"))
+			if option != "select" && option != "expand" {
 				continue
 			}
 			for _, value := range vals {
+				if option == "expand" && !strings.Contains(strings.ToLower(value), "select") {
+					continue
+				}
 				if !strings.Contains(value, "(") && (!strings.Contains(value, "/") || !strings.Contains(strings.ToLower(value), "/$count")) {
 					continue
 				}
@@ -154,7 +158,7 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 						h.writeInvalidQueryError(w, r, fmt.Errorf("collection select options require an entity representation"))
 						return
 					}
-					r = response.WithPropertySelectOptions(r, options)
+					r = response.WithPropertySelectOptions(r, options, targetMetadata)
 				}
 				break
 			}
@@ -524,6 +528,15 @@ func (h *EntityHandler) createNavFetchFunc(relatedDB *gorm.DB, targetMetadata *m
 			return nil, err
 		}
 
+		if queryOptions.HasPropertySelectOptions() && len(queryOptions.Expand) > 0 {
+			// Nested policy filters were applied during option parsing. Use the
+			// same per-parent loader as ordinary collections, rather than
+			// presenting an unloaded relationship as an empty expansion.
+			if err := query.ApplyPerParentExpand(relatedDB, resultsSlice, queryOptions.Expand, targetMetadata); err != nil {
+				return nil, err
+			}
+		}
+
 		results := reflect.ValueOf(resultsSlice).Elem().Interface()
 
 		if queryOptions.Search != "" {
@@ -562,7 +575,7 @@ func (h *EntityHandler) createNavWriteResponse(w http.ResponseWriter, r *http.Re
 			if queryOptions.Skip != nil {
 				skip = *queryOptions.Skip
 			}
-			return response.WriteODataCollectionWithNavigationAndSelect(w, response.WithPropertySelectOptions(r, queryOptions), navigationPath, results, totalCount, nextLink, nil, adapter, queryOptions.Expand, selectedNavigationProps(queryOptions.Select, targetMetadata), targetMetadata, queryOptions.Select, skip)
+			return response.WriteODataCollectionWithNavigationAndSelect(w, response.WithPropertySelectOptions(r, queryOptions, targetMetadata), navigationPath, results, totalCount, nextLink, nil, adapter, queryOptions.Expand, selectedNavigationProps(queryOptions.Select, targetMetadata), targetMetadata, queryOptions.Select, skip)
 		}
 		if err := response.WriteODataCollectionWithSelect(w, r, navigationPath, results, totalCount, nextLink, response.ContextProjection(r, queryOptions.Select, queryOptions.Expand)); err != nil {
 			h.logger.Error("Error writing navigation property collection", "error", err)

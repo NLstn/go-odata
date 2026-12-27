@@ -300,8 +300,8 @@ func (h *EntityHandler) parseQueryOptionsByNegotiatedVersion(r *http.Request, en
 		return nil, err
 	}
 
-	if len(queryOptions.SelectComplex) > 0 && r.Method != http.MethodGet && r.Method != http.MethodHead {
-		return nil, fmt.Errorf("complex compute select requires a read request")
+	if queryOptions.HasPropertySelectOptions() && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return nil, fmt.Errorf("property select options require a read request")
 	}
 	if queryOptions.HasPropertySelectOptions() {
 		if response.IsAtomFormat(r) {

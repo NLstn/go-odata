@@ -2,6 +2,8 @@ package query
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/nlstn/go-odata/internal/metadata"
 )
@@ -127,6 +129,30 @@ func cloneExpandOptions(options []ExpandOption) []ExpandOption {
 		}
 		if options[i].Compute != nil {
 			clone[i].Compute = cloneComputeTransformation(options[i].Compute)
+		}
+
+		clone[i].SelectCollections = slices.Clone(options[i].SelectCollections)
+		for j := range clone[i].SelectCollections {
+			item := &clone[i].SelectCollections[j]
+			if item.Top != nil {
+				n := *item.Top
+				item.Top = &n
+			}
+			if item.Skip != nil {
+				n := *item.Skip
+				item.Skip = &n
+			}
+			if item.OrderBy != nil {
+				order := *item.OrderBy
+				item.OrderBy = &order
+			}
+		}
+		clone[i].SelectComplex = slices.Clone(options[i].SelectComplex)
+		for j := range clone[i].SelectComplex {
+			item := &clone[i].SelectComplex[j]
+			item.Select = slices.Clone(item.Select)
+			item.Expressions = slices.Clone(item.Expressions)
+			item.int64Members = maps.Clone(item.int64Members)
 		}
 
 		// Recursively clone nested expand options
