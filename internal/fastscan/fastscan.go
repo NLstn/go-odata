@@ -5,6 +5,10 @@
 // passes field addresses straight to database/sql instead of going through
 // GORM's per-row boxing and Set conversion machinery.
 //
+// SQL NULLs in nullable embedded objects do not allocate a pointer unless
+// a scanned member actually establishes the object's presence. This avoids
+// manufacturing a zero-valued complex object from an all-NULL embedding.
+//
 // Queries or destination types the plan cannot faithfully reproduce — model
 // hooks, preloads, association joins, serializer fields, exotic field types —
 // fall back to db.Find, so behavior is always at least as correct as GORM's.
@@ -13,6 +17,7 @@ package fastscan
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -46,14 +51,16 @@ const (
 )
 
 type fieldPlan struct {
-	field *schema.Field
-	mode  scanMode
+	field           *schema.Field
+	mode            scanMode
+	embeddedPointer bool
 }
 
 // plan is the compiled scan strategy for one GORM schema. A nil plan means
 // the schema is ineligible and callers must use the GORM fallback.
 type plan struct {
-	fields map[string]fieldPlan // keyed by DB column name
+	fields         map[string]fieldPlan // keyed by DB column name
+	embeddedGroups []embeddedGroup
 	// bindings owns complete per-query scan binding sets. A set contains the
 	// destinations slice and every sql.Null* buffer, so concurrent queries
 	// never share mutable scan state.
@@ -391,6 +398,7 @@ func buildPlan(sch *schema.Schema) *plan {
 		return nil
 	}
 	fields := make(map[string]fieldPlan, len(sch.FieldsByDBName))
+	groups := make(map[string]*embeddedGroup)
 	for name, field := range sch.FieldsByDBName {
 		// Serializer fields (gorm:"serializer:...") need GORM's decode logic.
 		if field.Serializer != nil || field.ReflectValueOf == nil {
@@ -400,9 +408,31 @@ func buildPlan(sch *schema.Schema) *plan {
 		if !ok {
 			return nil
 		}
-		fields[name] = fieldPlan{field: field, mode: mode}
+		embeddedPointer := false
+		index := field.StructField.Index
+		for i, idx := range index {
+			if i == len(index)-1 {
+				break
+			}
+			if idx >= 0 {
+				continue
+			}
+			embeddedPointer = true
+			path := index[:i+1]
+			key := fmt.Sprint(path)
+			group := groups[key]
+			if group == nil {
+				group = &embeddedGroup{path: append([]int(nil), path...)}
+				groups[key] = group
+			}
+			group.columns = append(group.columns, name)
+		}
+		fields[name] = fieldPlan{field: field, mode: mode, embeddedPointer: embeddedPointer}
 	}
 	p := &plan{fields: fields}
+	for _, group := range groups {
+		p.embeddedGroups = append(p.embeddedGroups, *group)
+	}
 	p.bindings.New = func() interface{} { return &bindingSet{} }
 	return p
 }
@@ -488,6 +518,38 @@ func contextErr(ctx context.Context) error {
 	return ctx.Err()
 }
 
+// embeddedGroup identifies the scalar columns that determine the presence
+// of one embedded pointer. A complete projection can reset the pointer
+// before scanning a row, even when the destination is reused.
+type embeddedGroup struct {
+	path    []int
+	columns []string
+}
+
+// existingField follows a GORM embedded-field index without allocating
+// nil ancestors. Negative indices identify pointer-valued embeddings.
+func existingField(root reflect.Value, path []int) (reflect.Value, bool) {
+	v := root
+	for i, idx := range path {
+		if idx < 0 {
+			idx = -idx - 1
+		}
+		v = v.Field(idx)
+		if i < len(path)-1 && v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				return reflect.Value{}, false
+			}
+			v = v.Elem()
+		}
+	}
+	return v, true
+}
+
+type embeddedDirectBinding struct {
+	field *schema.Field
+	dest  reflect.Value // **leaf type: outer pointer is nil for SQL NULL
+}
+
 type directBinding struct {
 	colIdx int
 	field  *schema.Field
@@ -510,10 +572,12 @@ type bufferedBinding struct {
 // acquired from a plan-local pool and returned only after rows are fully
 // consumed, which makes the plan safe for concurrent readers.
 type bindingSet struct {
-	dests    []interface{}
-	direct   []directBinding
-	buffered []bufferedBinding
-	discard  interface{}
+	dests          []interface{}
+	direct         []directBinding
+	embeddedDirect []embeddedDirectBinding
+	resetGroups    [][]int
+	buffered       []bufferedBinding
+	discard        interface{}
 }
 
 func (p *plan) acquireBindingSet(columns []string) *bindingSet {
@@ -528,7 +592,27 @@ func (p *plan) acquireBindingSet(columns []string) *bindingSet {
 		clear(b.dests)
 	}
 	b.direct = b.direct[:0]
+	b.embeddedDirect = b.embeddedDirect[:0]
+	b.resetGroups = b.resetGroups[:0]
 	b.buffered = b.buffered[:0]
+	if len(p.embeddedGroups) > 0 {
+		selected := make(map[string]bool, len(columns))
+		for _, c := range columns {
+			selected[c] = true
+		}
+		for _, group := range p.embeddedGroups {
+			complete := true
+			for _, column := range group.columns {
+				if !selected[column] {
+					complete = false
+					break
+				}
+			}
+			if complete {
+				b.resetGroups = append(b.resetGroups, group.path)
+			}
+		}
+	}
 
 	for i, column := range columns {
 		fp, ok := p.fields[column]
@@ -538,7 +622,16 @@ func (p *plan) acquireBindingSet(columns []string) *bindingSet {
 		}
 		switch fp.mode {
 		case scanDirect:
-			b.direct = append(b.direct, directBinding{colIdx: i, field: fp.field})
+			if fp.embeddedPointer {
+				// Bind to a nullable temporary, not ReflectValueOf: its
+				// traversal allocates pointer ancestors before SQL Scan
+				// has told us whether this column is NULL.
+				dest := reflect.New(reflect.PointerTo(fp.field.FieldType))
+				b.embeddedDirect = append(b.embeddedDirect, embeddedDirectBinding{field: fp.field, dest: dest})
+				b.dests[i] = dest.Interface()
+			} else {
+				b.direct = append(b.direct, directBinding{colIdx: i, field: fp.field})
+			}
 		case scanInt, scanUint, scanFloat, scanBool, scanString, scanTime:
 			index := len(b.buffered)
 			if index == cap(b.buffered) {
@@ -608,6 +701,10 @@ func (p *plan) releaseBindingSet(b *bindingSet) {
 		}
 	}
 	b.direct = b.direct[:0]
+	clear(b.embeddedDirect)
+	b.embeddedDirect = b.embeddedDirect[:0]
+	clear(b.resetGroups)
+	b.resetGroups = b.resetGroups[:0]
 	b.buffered = b.buffered[:0]
 	p.bindings.Put(b)
 }
@@ -681,10 +778,15 @@ func scanFirstRow(ctx context.Context, rows *sql.Rows, p *plan, elem reflect.Val
 }
 
 // scanRowInto scans the current row into elem (an addressable struct value)
-// using the prepared binding set: direct fields receive their addresses, then
-// buffered scalars are copied out with NULL leaving the field at its zero value,
-// exactly as GORM does.
+// using the prepared binding set: ordinary direct fields receive their
+// addresses, buffered scalars are copied out, and embedded direct fields
+// establish pointer presence only after the driver reports non-NULL data.
 func scanRowInto(ctx context.Context, rows *sql.Rows, bindings *bindingSet, elem reflect.Value) error {
+	for _, path := range bindings.resetGroups {
+		if v, ok := existingField(elem, path); ok {
+			v.SetZero()
+		}
+	}
 	for _, d := range bindings.direct {
 		bindings.dests[d.colIdx] = d.field.ReflectValueOf(ctx, elem).Addr().Interface()
 	}
@@ -724,6 +826,30 @@ func scanRowInto(ctx context.Context, rows *sql.Rows, bindings *bindingSet, elem
 				// that same memory, which it copies out immediately.
 				b.field.ReflectValueOf(ctx, elem).Set(reflect.ValueOf(&b.timeBuf.Time).Elem())
 			}
+		}
+	}
+	for _, binding := range bindings.embeddedDirect {
+		if !binding.dest.Elem().IsNil() {
+			binding.field.ReflectValueOf(ctx, elem).Set(binding.dest.Elem().Elem())
+		}
+	}
+	for _, binding := range bindings.embeddedDirect {
+		if !binding.dest.Elem().IsNil() {
+			continue
+		}
+		// If another column established the containing complex value,
+		// preserve the leaf's normal SQL NULL scan semantics. Do not
+		// create an otherwise absent complex object just to store NULL.
+		if val, ok := existingField(elem, binding.field.StructField.Index); ok {
+			if val.Kind() != reflect.Pointer {
+				if scanner, ok := val.Addr().Interface().(sql.Scanner); ok {
+					if err := scanner.Scan(nil); err != nil {
+						return &rowScanError{err: err}
+					}
+					continue
+				}
+			}
+			val.SetZero()
 		}
 	}
 	return nil

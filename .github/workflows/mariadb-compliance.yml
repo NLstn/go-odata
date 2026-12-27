@@ -61,7 +61,7 @@ jobs:
         echo "Started complianceserver (pid $!)"
 
     - name: Run compliance suite
-      uses: NLstn/odata-compliance-suite@a4c12932c0918bc66e3c5684aaf00539fd7e1e3b # Selected complex property compute regressions
+      uses: NLstn/odata-compliance-suite@7bc630b6c9b4652a2dee1d6ee4793b345211bd3b # Nullable complex projection regressions
       with:
         server: http://localhost:9090
         timeout: 60

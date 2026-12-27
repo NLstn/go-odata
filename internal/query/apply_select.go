@@ -2,6 +2,7 @@ package query
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/nlstn/go-odata/internal/metadata"
@@ -141,14 +142,62 @@ func applySelect(db *gorm.DB, selectedProperties []string, expandOptions []Expan
 		columns = append(columns, qualifiedColumn)
 	}
 
-	addComplexTypeColumns := func(complexProp *metadata.PropertyMetadata, basePrefix string) {
+	// Use the actual GORM schema for additional embedded columns. In
+	// particular, ignored fields and custom naming strategies must not
+	// cause a selected leaf to fetch a nonexistent database column.
+	var embeddedStatement *gorm.Statement
+	addEmbeddedColumns := func(path []string) bool {
+		if embeddedStatement == nil {
+			embeddedStatement = &gorm.Statement{DB: db}
+			if err := embeddedStatement.Parse(reflect.New(entityMetadata.EntityType).Interface()); err != nil {
+				return false
+			}
+		}
+		if embeddedStatement.Schema == nil {
+			return false
+		}
+		added := false
+		for _, field := range embeddedStatement.Schema.Fields {
+			if !field.Readable || field.DBName == "" || len(field.BindNames) <= len(path) || !slices.Equal(field.BindNames[:len(path)], path) {
+				continue
+			}
+			addColumn(field.DBName)
+			added = true
+		}
+		return added
+	}
+	complexPath := func(path string) (*metadata.PropertyMetadata, []string) {
+		root, rest, found := strings.Cut(path, "/")
+		current := entityMetadata.FindProperty(root)
+		if current == nil {
+			return nil, nil
+		}
+		names := []string{current.Name}
+		for found {
+			if !current.IsComplexType {
+				return nil, nil
+			}
+			member, tail, more := strings.Cut(rest, "/")
+			current = current.FindComplexField(member)
+			if current == nil {
+				return nil, nil
+			}
+			names = append(names, current.Name)
+			rest, found = tail, more
+		}
+		return current, names
+	}
+	// Retain the former metadata-based fallback only for explicit full
+	// complex projection when no schema can be resolved.
+	addComplexTypeColumns := func(propName string, complexProp *metadata.PropertyMetadata, basePrefix string) {
+		_, path := complexPath(propName)
+		if len(path) > 0 && addEmbeddedColumns(path) {
+			return
+		}
 		prefix := basePrefix + complexProp.EmbeddedPrefix
 		seen := make(map[string]bool)
 		for _, field := range complexProp.ComplexTypeFields {
-			if field.IsNavigationProp || field.IsComplexType || field.ColumnName == "" {
-				continue
-			}
-			if seen[field.Name] {
+			if field.IsNavigationProp || field.IsComplexType || field.ColumnName == "" || seen[field.Name] {
 				continue
 			}
 			seen[field.Name] = true
@@ -162,9 +211,30 @@ func applySelect(db *gorm.DB, selectedProperties []string, expandOptions []Expan
 			continue
 		}
 
+		// A selected leaf can be NULL inside a present complex value.
+		// Retain all persisted members of the first nullable ancestor
+		// for presence detection, then use normal wire projection.
+		if root, rest, ok := strings.Cut(propName, "/"); ok {
+			current := entityMetadata.FindComplexTypeProperty(root)
+			var path []string
+			expanded := false
+			for current != nil && current.IsComplexType {
+				path = append(path, current.Name)
+				if current.Type.Kind() == reflect.Pointer {
+					expanded = addEmbeddedColumns(path)
+					break
+				}
+				member, tail, _ := strings.Cut(rest, "/")
+				current = current.FindComplexField(member)
+				rest = tail
+			}
+			if expanded {
+				continue
+			}
+		}
 		if prop, prefix, err := entityMetadata.ResolvePropertyPath(propName); err == nil && prop != nil && !prop.IsNavigationProp && !prop.IsStream && !prop.IsComputed {
 			if prop.IsComplexType {
-				addComplexTypeColumns(prop, prefix)
+				addComplexTypeColumns(propName, prop, prefix)
 			} else if prop.ColumnName != "" {
 				addColumn(prefix + prop.ColumnName)
 			}
@@ -174,7 +244,7 @@ func applySelect(db *gorm.DB, selectedProperties []string, expandOptions []Expan
 		for _, prop := range entityMetadata.Properties {
 			if (prop.JsonName == propName || prop.Name == propName) && !prop.IsNavigationProp && !prop.IsStream && !prop.IsComputed {
 				if prop.IsComplexType {
-					addComplexTypeColumns(&prop, "")
+					addComplexTypeColumns(propName, &prop, "")
 				} else {
 					// Use GetColumnName for proper column name resolution (handles GORM tags and metadata)
 					columnName := GetColumnName(prop.Name, entityMetadata)
