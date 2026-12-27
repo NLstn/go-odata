@@ -137,7 +137,7 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 				continue
 			}
 			for _, value := range vals {
-				if !strings.Contains(value, "(") {
+				if !strings.Contains(value, "(") && (!strings.Contains(value, "/") || !strings.Contains(strings.ToLower(value), "/$count")) {
 					continue
 				}
 				options, err := h.parseQueryOptionsByNegotiatedVersion(r, targetMetadata, nil)

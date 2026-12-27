@@ -9,8 +9,8 @@ import (
 // parseCollectionSelectItem parses the property-local options supported for
 // primitive string collections. These are deliberately separate from parent
 // paging and navigation expansion. Other select options fail explicitly.
-func parseCollectionSelectItem(raw, property string, maxIn int) (CollectionSelectOption, error) {
-	result := CollectionSelectOption{Property: property}
+func parseCollectionSelectItem(raw, property string, maxIn int, countOnly bool) (CollectionSelectOption, error) {
+	result := CollectionSelectOption{Property: property, CountOnly: countOnly}
 	parts, err := splitExpandOptionsParts(raw)
 	if err != nil {
 		return result, err
@@ -22,6 +22,9 @@ func parseCollectionSelectItem(raw, property string, maxIn int) (CollectionSelec
 		value = strings.TrimSpace(value)
 		if !ok || value == "" {
 			return result, fmt.Errorf("invalid select option for %q", property)
+		}
+		if countOnly && key != "$filter" && key != "$search" {
+			return result, fmt.Errorf("unsupported count-only select option %q", key)
 		}
 		if params.Has(key) {
 			return result, fmt.Errorf("duplicate select option %q for %q", key, property)
@@ -72,6 +75,16 @@ func parseCollectionSelectItem(raw, property string, maxIn int) (CollectionSelec
 	if err := parseCountOption(params, options); err != nil {
 		return result, err
 	}
-	result.Top, result.Skip, result.Count = options.Top, options.Skip, options.Count
+	result.Top, result.Skip, result.Count = options.Top, options.Skip, options.Count || countOnly
 	return result, nil
+}
+
+// selectedCollectionCountPath identifies the 4.02 collection count segment.
+// Query syntax is independent of the negotiated payload version.
+func selectedCollectionCountPath(path string) (string, bool) {
+	const suffix = "/$count"
+	if len(path) > len(suffix) && strings.EqualFold(path[len(path)-len(suffix):], suffix) {
+		return strings.TrimSpace(path[:len(path)-len(suffix)]), true
+	}
+	return "", false
 }
