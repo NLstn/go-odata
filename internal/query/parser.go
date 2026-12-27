@@ -650,6 +650,7 @@ func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.Ent
 	parts := parseSelect(selectStr)
 	selectedProps := make([]string, 0, len(parts))
 	selectedExpands := make([]ExpandOption, 0)
+	optionPaths := make(map[string]bool)
 
 	for _, part := range parts {
 		if !strings.Contains(part, "(") {
@@ -669,13 +670,20 @@ func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.Ent
 
 		if entityMetadata != nil {
 			if prop := entityMetadata.FindProperty(navPropName); prop != nil && prop.IsComplexType {
-				complexSelects, err := parseComplexSelectItem(part, prop, navPropName)
+				complexSelects, err := parseComplexSelectItem(part, prop, navPropName, prop.JsonName, optionPaths, caseInsensitive)
 				if err != nil {
 					return nil, nil, err
 				}
 				selectedProps = append(selectedProps, complexSelects...)
 				continue
 			}
+		}
+
+		// In 4.01 and later select options apply only to complex values
+		// and primitive/complex collections, not navigation properties.
+		// A navigation's inline projection belongs in $expand.
+		if entityMetadata != nil && caseInsensitive {
+			return nil, nil, fmt.Errorf("select options are not supported for property %q", navPropName)
 		}
 
 		expand, err := parseSingleExpandCoreWithConfig(part, entityMetadata, entityMetadata != nil, config, 0, caseInsensitive)
@@ -717,12 +725,16 @@ func resolveSelectKeys(selected []string, entityMetadata *metadata.EntityMetadat
 	return resolved, nil
 }
 
-func parseComplexSelectItem(part string, complexProp *metadata.PropertyMetadata, pathPrefix string) ([]string, error) {
+func parseComplexSelectItem(part string, complexProp *metadata.PropertyMetadata, pathPrefix, canonicalPath string, optionPaths map[string]bool, caseInsensitive bool) ([]string, error) {
 	openIdx := strings.IndexByte(part, '(')
 	if openIdx <= 0 || !strings.HasSuffix(part, ")") {
 		return nil, fmt.Errorf("invalid nested select item %q", part)
 	}
 
+	if optionPaths[canonicalPath] {
+		return nil, fmt.Errorf("select options for property %q must not appear more than once", pathPrefix)
+	}
+	optionPaths[canonicalPath] = true
 	nestedOptions := part[openIdx+1 : len(part)-1]
 	optionParts, err := splitExpandOptionsParts(nestedOptions)
 	if err != nil {
@@ -744,12 +756,22 @@ func parseComplexSelectItem(part string, complexProp *metadata.PropertyMetadata,
 
 		key := strings.TrimSpace(option[:eqIdx])
 		value := strings.TrimSpace(option[eqIdx+1:])
-		if !strings.EqualFold(key, "$select") {
+		if caseInsensitive {
+			key = normalizeQueryOptionKey(key)
+		}
+		if key != "$select" {
 			return nil, fmt.Errorf("unsupported nested query option %q for complex property '%s'", key, pathPrefix)
+		}
+		if sawSelect {
+			return nil, fmt.Errorf("nested $select must not appear more than once for property %q", pathPrefix)
 		}
 		sawSelect = true
 
-		nestedSelects, err := expandComplexSelectPaths(parseSelect(value), complexProp, pathPrefix)
+		selectParts := parseSelect(value)
+		if len(selectParts) == 0 {
+			return nil, fmt.Errorf("nested $select for property %q must not be empty", pathPrefix)
+		}
+		nestedSelects, err := expandComplexSelectPaths(selectParts, complexProp, pathPrefix, canonicalPath, optionPaths, caseInsensitive)
 		if err != nil {
 			return nil, err
 		}
@@ -763,8 +785,9 @@ func parseComplexSelectItem(part string, complexProp *metadata.PropertyMetadata,
 	return selectedProps, nil
 }
 
-func expandComplexSelectPaths(selectParts []string, complexProp *metadata.PropertyMetadata, pathPrefix string) ([]string, error) {
+func expandComplexSelectPaths(selectParts []string, complexProp *metadata.PropertyMetadata, pathPrefix, canonicalPath string, optionPaths map[string]bool, caseInsensitive bool) ([]string, error) {
 	selectedProps := make([]string, 0, len(selectParts))
+	wildcard := false
 
 	for _, part := range selectParts {
 		part = strings.TrimSpace(part)
@@ -773,7 +796,8 @@ func expandComplexSelectPaths(selectParts []string, complexProp *metadata.Proper
 		}
 
 		if part == "*" {
-			return []string{pathPrefix}, nil
+			wildcard = true
+			continue
 		}
 
 		if !strings.Contains(part, "(") {
@@ -799,13 +823,16 @@ func expandComplexSelectPaths(selectParts []string, complexProp *metadata.Proper
 			return nil, fmt.Errorf("property '%s/%s' is not a complex type", pathPrefix, nestedName)
 		}
 
-		nestedSelects, err := parseComplexSelectItem(part, nestedProp, pathPrefix+"/"+nestedName)
+		nestedSelects, err := parseComplexSelectItem(part, nestedProp, pathPrefix+"/"+nestedName, canonicalPath+"/"+nestedProp.JsonName, optionPaths, caseInsensitive)
 		if err != nil {
 			return nil, err
 		}
 		selectedProps = append(selectedProps, nestedSelects...)
 	}
 
+	if wildcard {
+		return []string{pathPrefix}, nil
+	}
 	return selectedProps, nil
 }
 
