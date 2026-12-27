@@ -142,6 +142,11 @@ func (h *EntityHandler) handleDeleteEntity(w http.ResponseWriter, r *http.Reques
 			return newTransactionHandledError(err)
 		}
 
+		// SQL Server does not support GORM's composite-key tuple IN predicate.
+		// Keep the normal GORM delete (including hooks and soft-delete clauses).
+		if mutationDB.Name() == "sqlserver" {
+			mutationDB = mutationDB.Clauses(sqlServerDeleteWhere{})
+		}
 		result := mutationDB.Delete(entity)
 		if result.Error != nil {
 			h.writeDeleteDatabaseError(w, r, result.Error)
