@@ -85,6 +85,7 @@ type ExpandOption struct {
 	SelectCollections  []CollectionSelectOption // property-local options on the expanded entity
 	SelectComplex      []ComplexSelectOption    // property-local complex compute on the expanded entity
 	NavigationProperty string
+	CountOnly          bool                   // path ends in /$count; return only the count annotation
 	IsRef              bool                   // true when the path ends with /$ref (return entity references only)
 	Select             []string               // Nested $select
 	Expand             []ExpandOption         // Nested $expand
@@ -542,6 +543,9 @@ func ParseQueryOptionsWithConfigAndCaseSensitivity(queryParams url.Values, entit
 
 	if err := parseComputeOption(queryParams, entityMetadata, options, config); err != nil {
 		return nil, err
+	}
+	if HasCountOnlyExpand(options.Expand) && (len(options.Apply) > 0 || options.Compute != nil || options.DeltaToken != nil || hasExpandedCompute(options.Expand)) {
+		return nil, fmt.Errorf("count-only expansion cannot be combined with $apply, $compute or $deltatoken")
 	}
 	if options.HasPropertySelectOptions() && (len(options.Apply) > 0 || options.Compute != nil || options.DeltaToken != nil || hasExpandedCompute(options.Expand)) {
 		return nil, fmt.Errorf("property select options cannot be combined with $apply, $compute or $deltatoken")

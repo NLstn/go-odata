@@ -73,6 +73,16 @@ func HasExpandedCount(options []ExpandOption) bool {
 	return false
 }
 
+// HasCountOnlyExpand reports whether an expansion requests only its count.
+func HasCountOnlyExpand(options []ExpandOption) bool {
+	for _, opt := range options {
+		if opt.CountOnly || HasCountOnlyExpand(opt.Expand) {
+			return true
+		}
+	}
+	return false
+}
+
 func ExpandedCountsFromContext(ctx context.Context) *ExpandedCounts {
 	if ctx == nil {
 		return nil
@@ -94,7 +104,7 @@ func (c *ExpandedCounts) MarkReplacement() {
 }
 
 func (c *ExpandedCounts) record(opt *ExpandOption, parent, children reflect.Value, parentMD, childMD *metadata.EntityMetadata, total int) {
-	if c == nil || opt == nil || !opt.Count || (opt.Top == nil && opt.Skip == nil) {
+	if c == nil || opt == nil || !opt.Count || (!opt.CountOnly && opt.Top == nil && opt.Skip == nil) {
 		return
 	}
 	key, ok := expandedEntityKey(parent, parentMD)

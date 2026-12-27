@@ -132,6 +132,31 @@ func TestExpandedCountRespectsHookAndCache(t *testing.T) {
 							}
 						}
 
+						q.Set("$expand", "Items/$count")
+						for _, replacement := range []map[string]interface{}{nil, {"ID": 1}, {"ID": 1, "Items": []map[string]interface{}{}}, {"ID": 1, "Items": []map[string]interface{}{{"ID": 2}}}, nil} {
+							req := httptest.NewRequest(http.MethodGet, path+"?"+q.Encode(), nil)
+							req.Header.Set("OData-MaxVersion", v)
+							if replacement != nil {
+								req = req.WithContext(context.WithValue(req.Context(), expandedOptionFixtureKey{}, replacement))
+							}
+							w := httptest.NewRecorder()
+							svc.ServeHTTP(w, req)
+							var row map[string]interface{}
+							if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &row) != nil {
+								t.Fatalf("count-only: %d %s", w.Code, w.Body)
+							}
+							if !single {
+								row = row["value"].([]interface{})[0].(map[string]interface{})
+							}
+							count, present := row["Items@odata.count"]
+							if replacement != nil && present || replacement == nil && (!present || count != float64(3)) {
+								t.Fatalf("wrong count-only hook result %v", row)
+							}
+							if _, ok := row["Items"]; ok {
+								t.Fatalf("count-only emitted entities: %v", row)
+							}
+						}
+
 					}
 				}
 			}
@@ -220,5 +245,17 @@ func TestExpandedCountManyToMany(t *testing.T) {
 				}
 			}
 		}
+		q := url.Values{"$orderby": {"ID"}, "$select": {"ID"}, "$expand": {"Items/$count($filter=ID ne 1)"}}
+		only := authorizationRequest(svc, http.MethodGet, "/ExpandedCountManyParents?"+q.Encode(), "", map[string]string{"OData-MaxVersion": v})
+		var body struct{ Value []map[string]interface{} }
+		if only.Code != 200 || json.Unmarshal(only.Body.Bytes(), &body) != nil || len(body.Value) != 3 {
+			t.Fatalf("many-to-many count-only %d %s", only.Code, only.Body)
+		}
+		for i, row := range body.Value {
+			if _, present := row["Items"]; present || row["Items@odata.count"] != float64([]int{1, 1, 0}[i]) {
+				t.Fatalf("wrong many-to-many count-only: %s", only.Body)
+			}
+		}
+
 	}
 }

@@ -15,11 +15,16 @@ func (k formattedExpandKey) Format(s fmt.State, _ rune) {
 	_, _ = fmt.Fprintf(s, "custom(%d)", int(k))
 }
 
-func legacyCompositeKey(values []interface{}) string {
+func expectedCompositeKey(values []interface{}) string {
 	var builder strings.Builder
 	for _, value := range values {
 		normalized := normalizeKeyValue(value)
-		_, _ = fmt.Fprintf(&builder, "%T:%v|", normalized, normalized)
+		component := fmt.Sprintf("%T:%v", normalized, normalized)
+		if len(values) > 1 {
+			_, _ = fmt.Fprintf(&builder, "%d:", len(component))
+		}
+		builder.WriteString(component)
+		builder.WriteByte('|')
 	}
 	return builder.String()
 }
@@ -38,7 +43,7 @@ func TestBuildCompositeKeyEquivalence(t *testing.T) {
 	}
 	for _, value := range cases {
 		for _, values := range [][]interface{}{{value}, {value, "x|", int64(9)}} {
-			if got, want := buildCompositeKey(values), legacyCompositeKey(values); got != want {
+			if got, want := buildCompositeKey(values), expectedCompositeKey(values); got != want {
 				t.Errorf("%#v: got %q, want %q", values, got, want)
 			}
 		}
@@ -91,7 +96,7 @@ func TestExpandKeyGroupingOwnershipAndOrder(t *testing.T) {
 			if len(cs) == 2 {
 				values = append(values, *row.Other)
 			}
-			key := legacyCompositeKey(values)
+			key := expectedCompositeKey(values)
 			if _, exists := want[key]; !exists {
 				wantKeys = append(wantKeys, parentKey{key: key, values: values})
 			}
@@ -132,7 +137,7 @@ func TestGroupChildrenPreservesNamedSliceAndCopiesStructs(t *testing.T) {
 	cs := []parentReferenceConstraint{{dependentProperty: "Key"}}
 	groups := groupChildrenByParentKey(reflect.ValueOf(&input), cs)
 	for k := 0; k < 2; k++ {
-		key := legacyCompositeKey([]interface{}{namedExpandKey(k)})
+		key := expectedCompositeKey([]interface{}{namedExpandKey(k)})
 		group, ok := groups[key].Interface().(rows)
 		if !ok || len(group) != 128 {
 			t.Fatalf("group %q changed slice type or size", key)

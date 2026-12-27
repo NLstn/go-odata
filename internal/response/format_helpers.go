@@ -572,7 +572,7 @@ func contextProjection(expanded []oquery.ExpandOption, selected []string, r *htt
 	}
 	props := append([]string(nil), selected...)
 	for _, opt := range expanded {
-		if opt.IsRef {
+		if opt.IsRef || opt.CountOnly {
 			continue
 		}
 		nested := contextProjection(opt.Expand, complexContextProjectionFor(opt.Select, opt.SelectComplex), r)

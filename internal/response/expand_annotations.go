@@ -24,11 +24,14 @@ func ApplyExpandedValue(value interface{}, expandOpt *query.ExpandOption, target
 	}
 	var count *int
 	if expandOpt.Count {
-		if expandOpt.Top != nil || expandOpt.Skip != nil {
+		if expandOpt.CountOnly || expandOpt.Top != nil || expandOpt.Skip != nil {
 			count = counts.Count(expandOpt, parent, reflect.ValueOf(value), parentMetadata, targetMetadata)
 		} else {
 			count = expandedCollectionCount(value)
 		}
+	}
+	if expandOpt.CountOnly {
+		return nil, count
 	}
 	updatedValue := value
 	if expandOpt.Top != nil && value != nil {
@@ -213,7 +216,7 @@ func formatRefKeyValue(v reflect.Value) string {
 
 // ApplyExpandAnnotationsToMap applies expand annotations to a map-based entity representation.
 func ApplyExpandAnnotationsToMap(entityMap map[string]interface{}, expandOptions []query.ExpandOption, metadata *metadata.EntityMetadata, counts *query.ExpandedCounts) map[string]interface{} {
-	if counts != nil || hasNestedPropertySelect(expandOptions) {
+	if counts != nil || hasNestedPropertySelect(expandOptions) || query.HasCountOnlyExpand(expandOptions) {
 		entityMap = maps.Clone(entityMap)
 	}
 	return applyNestedExpandAnnotationsToMap(entityMap, expandOptions, metadata, counts)
@@ -252,7 +255,7 @@ func applyNestedExpandAnnotations(value interface{}, expandOptions []query.Expan
 			}
 			entityMap = converted
 		}
-		if counts != nil || hasNestedPropertySelect(expandOptions) {
+		if counts != nil || hasNestedPropertySelect(expandOptions) || query.HasCountOnlyExpand(expandOptions) {
 			entityMap = maps.Clone(entityMap)
 		}
 		return applyNestedExpandAnnotationsToMap(entityMap, expandOptions, metadata, counts)
@@ -302,7 +305,9 @@ func applyNestedExpandAnnotationsToStruct(entityVal reflect.Value, expandOptions
 				targetMetadata, err := metadata.ResolveNavigationTarget(propMeta.Name)
 				if err == nil {
 					updatedValue, count := ApplyExpandedValue(fieldVal.Interface(), expandOpt, targetMetadata, entityVal, metadata, counts)
-					result[jsonName] = updatedValue
+					if !expandOpt.CountOnly {
+						result[jsonName] = updatedValue
+					}
 					if count != nil {
 						result[jsonName+"@odata.count"] = *count
 					}
@@ -340,7 +345,11 @@ func applyNestedExpandAnnotationsToMap(entityMap map[string]interface{}, expandO
 		}
 
 		updatedValue, count := ApplyExpandedValue(value, opt, targetMetadata, reflect.ValueOf(entityMap), metadata, counts)
-		entityMap[key] = updatedValue
+		if opt.CountOnly {
+			delete(entityMap, key)
+		} else {
+			entityMap[key] = updatedValue
+		}
 		if count != nil {
 			entityMap[propMeta.JsonName+"@odata.count"] = *count
 		}

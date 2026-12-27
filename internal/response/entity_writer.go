@@ -402,6 +402,9 @@ func (ctx *fastEntityContext) writeExpandedNavigation(buf *bytes.Buffer, parent,
 		writeFastCount(buf, int64(*count), ctx.ieee754Compatible)
 	}
 
+	if expandOpt.CountOnly {
+		return nil
+	}
 	writeKey(jsonName)
 	if ctx.ieee754Compatible {
 		stringifyCountAnnotations(updatedValue)

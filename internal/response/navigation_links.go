@@ -483,7 +483,9 @@ func processNavigationPropertyOrderedWithMetadata(entityMap *OrderedMap, entity 
 			}
 		}
 
-		entityMap.Set(jsonName, updatedValue)
+		if !expandOpt.CountOnly {
+			entityMap.Set(jsonName, updatedValue)
+		}
 		return
 	}
 
