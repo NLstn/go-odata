@@ -263,6 +263,9 @@ func (h *EntityHandler) writeEntityResponseWithETag(w http.ResponseWriter, r *ht
 	}
 
 	odataResponse := h.buildOrderedEntityResponseWithMetadata(result, contextURL, metadataLevel, r, etagValue, expandOptions, selectedProps)
+	if len(expandOptions) > 0 {
+		response.ApplyIEEE754CountAnnotations(r, odataResponse)
+	}
 	if err := response.ApplyPropertySelectOptions(r, odataResponse); err != nil {
 		h.logger.Error("Error applying property select", "error", err)
 		if writeErr := response.WriteError(w, r, http.StatusInternalServerError, "Internal Server Error", "Invalid property select response"); writeErr != nil {

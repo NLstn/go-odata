@@ -1,10 +1,18 @@
 package response
 
 import (
+	"net/http"
 	"reflect"
 	"strconv"
 	"strings"
 )
+
+// ApplyIEEE754CountAnnotations applies the requested Int64 wire representation.
+func ApplyIEEE754CountAnnotations(r *http.Request, value interface{}) {
+	if GetIEEE754Compatible(r) {
+		stringifyCountAnnotations(value)
+	}
+}
 
 // stringifyCountAnnotations handles nested counts produced by expansion and projection.
 func stringifyCountAnnotations(value interface{}) {

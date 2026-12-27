@@ -60,12 +60,12 @@ func addNavigationLinks(data interface{}, metadata EntityMetadataProvider, expan
 		}
 
 		if entity.Kind() == reflect.Map {
-			entityMap := processMapEntity(entity, metadata, expandOptions, selectedNavProps, selectedProps, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter)
+			entityMap := processMapEntity(entity, metadata, expandOptions, selectedNavProps, selectedProps, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter, query.ExpandedCountsFromContext(r.Context()))
 			if entityMap != nil {
 				result[i] = entityMap
 			}
 		} else {
-			orderedMap := processStructEntityOrdered(entity, metadata, expandOptions, selectedNavProps, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter)
+			orderedMap := processStructEntityOrdered(entity, metadata, expandOptions, selectedNavProps, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter, query.ExpandedCountsFromContext(r.Context()))
 			result[i] = orderedMap
 		}
 	}
@@ -76,10 +76,14 @@ func addNavigationLinks(data interface{}, metadata EntityMetadataProvider, expan
 	return result
 }
 
-func processMapEntity(entity reflect.Value, metadata EntityMetadataProvider, expandOptions []query.ExpandOption, selectedNavProps []string, selectedProps []string, baseURL, entitySetName string, metadataLevel string, fullMetadata *internalMetadata.EntityMetadata, annotationFilter *string) map[string]interface{} {
+func processMapEntity(entity reflect.Value, metadata EntityMetadataProvider, expandOptions []query.ExpandOption, selectedNavProps []string, selectedProps []string, baseURL, entitySetName string, metadataLevel string, fullMetadata *internalMetadata.EntityMetadata, annotationFilter *string, counts *query.ExpandedCounts) map[string]interface{} {
 	entityMap, ok := entity.Interface().(map[string]interface{})
 	if !ok {
 		return nil
+	}
+
+	if counts != nil {
+		entityMap = maps.Clone(entityMap)
 	}
 
 	// Encode Edm.Binary ([]byte) property values as base64url strings per the
@@ -109,7 +113,7 @@ func processMapEntity(entity reflect.Value, metadata EntityMetadataProvider, exp
 	}
 
 	if fullMetadata != nil {
-		applyNestedExpandAnnotationsToMap(entityMap, expandOptions, fullMetadata)
+		applyNestedExpandAnnotationsToMap(entityMap, expandOptions, fullMetadata, counts)
 	}
 
 	// Add @odata.type for "full" metadata level
@@ -192,19 +196,19 @@ func processMapEntity(entity reflect.Value, metadata EntityMetadataProvider, exp
 	return entityMap
 }
 
-func processStructEntityOrdered(entity reflect.Value, metadata EntityMetadataProvider, expandOptions []query.ExpandOption, selectedNavProps []string, baseURL, entitySetName string, metadataLevel string, fullMetadata *internalMetadata.EntityMetadata, annotationFilter *string) *OrderedMap {
+func processStructEntityOrdered(entity reflect.Value, metadata EntityMetadataProvider, expandOptions []query.ExpandOption, selectedNavProps []string, baseURL, entitySetName string, metadataLevel string, fullMetadata *internalMetadata.EntityMetadata, annotationFilter *string, counts *query.ExpandedCounts) *OrderedMap {
 	// Pre-calculate capacity: fields + potential metadata annotations (etag, id, type)
 	capacity := entity.NumField() + 3
 	// Use pooled OrderedMap for better performance
 	entityMap := AcquireOrderedMapWithCapacity(capacity)
-	processStructEntityOrderedInto(entityMap, entity, metadata, expandOptions, selectedNavProps, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter)
+	processStructEntityOrderedInto(entityMap, entity, metadata, expandOptions, selectedNavProps, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter, counts)
 	return entityMap
 }
 
 // processStructEntityOrderedInto populates entityMap with the ordered representation of entity.
 // entityMap must already be acquired by the caller, and may be pre-seeded with entries (such as
 // "@odata.context") that need to appear before the metadata/property entries added here.
-func processStructEntityOrderedInto(entityMap *OrderedMap, entity reflect.Value, metadata EntityMetadataProvider, expandOptions []query.ExpandOption, selectedNavProps []string, baseURL, entitySetName string, metadataLevel string, fullMetadata *internalMetadata.EntityMetadata, annotationFilter *string) {
+func processStructEntityOrderedInto(entityMap *OrderedMap, entity reflect.Value, metadata EntityMetadataProvider, expandOptions []query.ExpandOption, selectedNavProps []string, baseURL, entitySetName string, metadataLevel string, fullMetadata *internalMetadata.EntityMetadata, annotationFilter *string, counts *query.ExpandedCounts) {
 	fieldInfos := getFieldInfos(entity.Type())
 
 	// Pre-compute key segment and entity ID if needed (reuse across annotations)
@@ -324,7 +328,7 @@ func processStructEntityOrderedInto(entityMap *OrderedMap, entity reflect.Value,
 			// Only get fieldValue when we actually need it
 			fieldValue := entity.Field(j)
 			expandOpt := query.FindExpandOption(expandOptions, propMeta.Name, propMeta.JsonName)
-			processNavigationPropertyOrderedWithMetadata(entityMap, entity, propMeta, fieldValue, info.JsonName, expandOpt, selectedNavProps, baseURL, entitySetName, metadata, metadataLevel, keySegment, fullMetadata)
+			processNavigationPropertyOrderedWithMetadata(entityMap, entity, propMeta, fieldValue, info.JsonName, expandOpt, selectedNavProps, baseURL, entitySetName, metadata, metadataLevel, keySegment, fullMetadata, counts)
 		} else {
 			// fullProp was resolved above (from the plan or the fallback map).
 			// Skip stream properties — they are emitted as annotations below, not as inline values
@@ -408,7 +412,7 @@ func WriteODataEntityFromNavigationPath(w http.ResponseWriter, r *http.Request, 
 	if HasPropertySelectOptions(r) && fullMetadata != nil {
 		selected := propertySelectProjection(r)
 		if selectedMap, ok := query.ApplySelectToEntity(entity, selected, fullMetadata, nil).(map[string]interface{}); ok {
-			selectedMap = processMapEntity(reflect.ValueOf(selectedMap), md, nil, nil, selected, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter)
+			selectedMap = processMapEntity(reflect.ValueOf(selectedMap), md, nil, nil, selected, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter, nil)
 			for key, value := range selectedMap {
 				entityMap.Set(key, value)
 			}
@@ -421,7 +425,7 @@ func WriteODataEntityFromNavigationPath(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	if !projected {
-		processStructEntityOrderedInto(entityMap, entityValue, md, nil, nil, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter)
+		processStructEntityOrderedInto(entityMap, entityValue, md, nil, nil, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter, nil)
 	}
 	if err := ApplyPropertySelectOptions(r, entityMap); err != nil {
 		entityMap.Release()
@@ -465,18 +469,14 @@ func isPropertyExpanded(prop PropertyMetadata, expandOptions []query.ExpandOptio
 	return query.FindExpandOption(expandOptions, prop.Name, prop.JsonName) != nil
 }
 
-func processNavigationPropertyOrderedWithMetadata(entityMap *OrderedMap, entity reflect.Value, propMeta *PropertyMetadata, fieldValue reflect.Value, jsonName string, expandOpt *query.ExpandOption, selectedNavProps []string, baseURL, entitySetName string, metadata EntityMetadataProvider, metadataLevel string, keySegment string, fullMetadata *internalMetadata.EntityMetadata) {
+func processNavigationPropertyOrderedWithMetadata(entityMap *OrderedMap, entity reflect.Value, propMeta *PropertyMetadata, fieldValue reflect.Value, jsonName string, expandOpt *query.ExpandOption, selectedNavProps []string, baseURL, entitySetName string, metadata EntityMetadataProvider, metadataLevel string, keySegment string, fullMetadata *internalMetadata.EntityMetadata, counts *query.ExpandedCounts) {
 	if expandOpt != nil {
-		// A client $top limits the entire expanded result, not a server page.
-		if expandOpt.Top != nil && propMeta.NavigationIsArray {
-			fieldValue, _ = TruncateExpandedCollectionToTop(fieldValue, *expandOpt.Top)
-		}
 
 		updatedValue := fieldValue.Interface()
 		if fullMetadata != nil {
 			if targetMetadata, err := fullMetadata.ResolveNavigationTarget(propMeta.Name); err == nil {
 				var count *int
-				updatedValue, count = ApplyExpandOptionToValue(updatedValue, expandOpt, targetMetadata)
+				updatedValue, count = ApplyExpandedValue(updatedValue, expandOpt, targetMetadata, entity, fullMetadata, counts)
 				if count != nil {
 					entityMap.Set(jsonName+"@odata.count", *count)
 				}

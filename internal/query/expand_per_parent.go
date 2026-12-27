@@ -23,7 +23,8 @@ func ApplyPerParentExpand(db *gorm.DB, results interface{}, expandOptions []Expa
 		return err
 	}
 
-	for _, expandOpt := range expandOptions {
+	for i := range expandOptions {
+		expandOpt := &expandOptions[i]
 		navProp := findNavigationProperty(expandOpt.NavigationProperty, entityMetadata)
 		if navProp != nil && navProp.IsManyToMany {
 			if err := loadManyToManyExpand(db, parentValues, navProp, expandOpt, entityMetadata); err != nil {
@@ -60,7 +61,7 @@ func ApplyPerParentExpand(db *gorm.DB, results interface{}, expandOptions []Expa
 			continue
 		}
 
-		childResults, err := fetchChildrenByParentKeys(db, expandOpt, targetMetadata, constraints, parentKeys)
+		childResults, err := fetchChildrenByParentKeys(db, *expandOpt, targetMetadata, constraints, parentKeys)
 		if err != nil {
 			return err
 		}
@@ -74,7 +75,8 @@ func ApplyPerParentExpand(db *gorm.DB, results interface{}, expandOptions []Expa
 				parentChildren = reflect.MakeSlice(sliceType, 0, 0)
 			}
 
-			parentChildren = applyPerParentPagination(parentChildren, expandOpt.Skip, expandOpt.Top, expandOpt.Count)
+			total := parentChildren.Len()
+			parentChildren = applyPerParentPagination(parentChildren, expandOpt.Skip, expandOpt.Top)
 			childResultsForParent := reflect.New(sliceType)
 			childResultsForParent.Elem().Set(parentChildren)
 
@@ -92,6 +94,9 @@ func ApplyPerParentExpand(db *gorm.DB, results interface{}, expandOptions []Expa
 				if err := setNavigationValue(parentStruct, navProp, childResultsForParent.Elem()); err != nil {
 					return err
 				}
+				if navProp.NavigationIsArray && expandOpt.Count {
+					ExpandedCountsFromContext(db.Statement.Context).record(expandOpt, parentStruct, parentChildren, entityMetadata, targetMetadata, total)
+				}
 			}
 		}
 	}
@@ -104,7 +109,7 @@ func ApplyPerParentExpand(db *gorm.DB, results interface{}, expandOptions []Expa
 // is authoritative for custom and self-referential join columns. This fallback
 // is deliberately isolated to the association lookup; direct relationships use
 // the batched fast-scan-friendly loader above.
-func loadManyToManyExpand(db *gorm.DB, parentValues []reflect.Value, navProp *metadata.PropertyMetadata, expandOpt ExpandOption, entityMetadata *metadata.EntityMetadata) error {
+func loadManyToManyExpand(db *gorm.DB, parentValues []reflect.Value, navProp *metadata.PropertyMetadata, expandOpt *ExpandOption, entityMetadata *metadata.EntityMetadata) error {
 	targetMetadata, err := resolveExpandTarget(entityMetadata, navProp, expandOpt.NavigationProperty)
 	if err != nil {
 		return err
@@ -116,10 +121,22 @@ func loadManyToManyExpand(db *gorm.DB, parentValues []reflect.Value, navProp *me
 		}
 		parentPtr := parent.Addr().Interface()
 		preloadDB := db.Session(&gorm.Session{NewDB: true}).Preload(navProp.Name, func(childDB *gorm.DB) *gorm.DB {
-			return applyExpandCallback(childDB, stripNestedExpand(expandOpt), targetMetadata)
+			opts := stripNestedExpand(*expandOpt)
+			if opts.Count && (opts.Top != nil || opts.Skip != nil) {
+				opts = stripPagination(opts)
+			}
+			return applyExpandCallback(childDB, opts, targetMetadata)
 		})
 		if err := preloadDB.First(parentPtr).Error; err != nil {
 			return err
+		}
+		if expandOpt.Count && (expandOpt.Top != nil || expandOpt.Skip != nil) {
+			children := parent.FieldByName(navProp.Name)
+			if children.IsValid() && children.Kind() == reflect.Slice && children.CanSet() {
+				total := children.Len()
+				children.Set(applyPerParentPagination(children, expandOpt.Skip, expandOpt.Top))
+				ExpandedCountsFromContext(db.Statement.Context).record(expandOpt, parent, children, entityMetadata, targetMetadata, total)
+			}
 		}
 		if len(expandOpt.Expand) > 0 {
 			if err := applyNestedPerParentExpand(db, []reflect.Value{parentPtrValue(parentPtr)}, navProp, expandOpt.Expand, targetMetadata); err != nil {
@@ -518,7 +535,7 @@ func groupChildrenByParentKey(children reflect.Value, constraints []parentRefere
 	return grouped
 }
 
-func applyPerParentPagination(values reflect.Value, skip *int, top *int, count bool) reflect.Value {
+func applyPerParentPagination(values reflect.Value, skip *int, top *int) reflect.Value {
 	if !values.IsValid() || values.Kind() != reflect.Slice {
 		return values
 	}
@@ -533,13 +550,9 @@ func applyPerParentPagination(values reflect.Value, skip *int, top *int, count b
 
 	end := values.Len()
 	if top != nil && *top >= 0 {
-		// Limit to the requested result, preserving the legacy lookahead only
-		// for count materialization. Compare against remaining length to avoid overflow.
+		// Compare against remaining length to avoid overflow.
 		if *top < end-start {
 			end = start + *top
-			if count {
-				end++
-			}
 		}
 	}
 

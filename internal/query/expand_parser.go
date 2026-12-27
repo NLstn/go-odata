@@ -183,11 +183,15 @@ func isNestedSearchName(prefix string) bool {
 func parseSingleExpandCoreWithConfig(expandStr string, entityMetadata *metadata.EntityMetadata, validateMetadata bool, config *ParserConfig, currentDepth int, caseInsensitive bool) (ExpandOption, error) {
 	expand := ExpandOption{}
 
-	// Strip the /$ref suffix per OData spec §5.1.3: "Category/$ref" means expand and return
-	// only entity references ({@odata.id}) rather than full entity representations.
-	if strings.HasSuffix(expandStr, "/$ref") {
-		expand.IsRef = true
-		expandStr = strings.TrimSuffix(expandStr, "/$ref")
+	// The /$ref segment belongs to the expand path, before its options.
+	// Do not mistake an option-bearing reference path for a navigation name.
+	stripRef := func(path string) string {
+		path = strings.TrimSpace(path)
+		if strings.HasSuffix(path, "/$ref") {
+			expand.IsRef = true
+			path = strings.TrimSuffix(path, "/$ref")
+		}
+		return path
 	}
 
 	// Check for nested query options: NavigationProp($select=...,...)
@@ -196,7 +200,7 @@ func parseSingleExpandCoreWithConfig(expandStr string, entityMetadata *metadata.
 			return expand, fmt.Errorf("invalid expand syntax: %s", expandStr)
 		}
 
-		expand.NavigationProperty = strings.TrimSpace(expandStr[:idx])
+		expand.NavigationProperty = stripRef(expandStr[:idx])
 		nestedOptions := expandStr[idx+1 : len(expandStr)-1]
 
 		var targetMetadata *metadata.EntityMetadata
@@ -213,7 +217,11 @@ func parseSingleExpandCoreWithConfig(expandStr string, entityMetadata *metadata.
 			return expand, err
 		}
 	} else {
-		expand.NavigationProperty = strings.TrimSpace(expandStr)
+		expand.NavigationProperty = stripRef(expandStr)
+	}
+
+	if expand.IsRef && (len(expand.Select) > 0 || len(expand.Expand) > 0 || expand.Levels != nil || expand.Compute != nil) {
+		return expand, fmt.Errorf("reference expansions cannot select or expand entity properties")
 	}
 
 	if expand.HasPropertySelectOptions() && (expand.IsRef || expand.Compute != nil) {

@@ -682,7 +682,7 @@ func (h *EntityHandler) buildOrderedEntityResponseWithMetadata(result interface{
 	if resultValue.Kind() == reflect.Map {
 		if mapResult, ok := result.(map[string]interface{}); ok {
 			if len(expandOptions) > 0 && h.metadata != nil {
-				mapResult = response.ApplyExpandAnnotationsToMap(mapResult, expandOptions, h.metadata)
+				mapResult = response.ApplyExpandAnnotationsToMap(mapResult, expandOptions, h.metadata, query.ExpandedCountsFromContext(r.Context()))
 			}
 
 			// Iterate over map keys in a consistent order
@@ -810,16 +810,10 @@ func (h *EntityHandler) buildOrderedEntityResponseWithMetadata(result interface{
 				if propMeta != nil && len(expandOptions) > 0 {
 					expandOpt := query.FindExpandOption(expandOptions, propMeta.Name, propMeta.JsonName)
 					if expandOpt != nil {
-						// Enforce the requested total limit for an expanded collection.
-						if expandOpt.Top != nil && propMeta.NavigationIsArray {
-							truncatedVal, wasTruncated := response.TruncateExpandedCollectionToTop(fieldValue, *expandOpt.Top)
-							if wasTruncated {
-								updatedValue = truncatedVal.Interface()
-							}
-						}
+
 						if targetMetadata, err := h.metadata.ResolveNavigationTarget(propMeta.Name); err == nil {
 							var count *int
-							updatedValue, count = response.ApplyExpandOptionToValue(updatedValue, expandOpt, targetMetadata)
+							updatedValue, count = response.ApplyExpandedValue(updatedValue, expandOpt, targetMetadata, resultValue, h.metadata, query.ExpandedCountsFromContext(r.Context()))
 							if count != nil {
 								odataResponse.Set(jsonName+"@odata.count", *count)
 							}

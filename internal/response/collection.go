@@ -155,6 +155,7 @@ func writeODataCollectionWithNavigationResponse(w http.ResponseWriter, r *http.R
 				fullMetadata:      fullMetadata,
 				selectedNavProps:  selectedNavProps,
 				expandOptions:     expandOptions,
+				expandCounts:      query.ExpandedCountsFromContext(r.Context()),
 				annotationFilter:  annotationFilter,
 				selectedSet:       buildSelectedSet(selectedProps),
 				keySet:            buildKeySet(metadata),
