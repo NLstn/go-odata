@@ -552,15 +552,11 @@ func GetSampleProducts() []Product {
 				PostalCode: "90001",
 				Country:    "USA",
 			},
-			Dimensions: &Dimensions{
-				Length: 12.5,
-				Width:  7.5,
-				Height: 4.5,
-				Unit:   "cm",
-			},
-			Location: stringPtr("POINT(-118.2437 34.0522)"),                                                   // Los Angeles
-			Route:    stringPtr("LINESTRING(-118.2437 34.0522, -118.3687 34.1016)"),                           // LA to Beverly Hills
-			Area:     stringPtr("POLYGON((-118.5 33.9, -118.0 33.9, -118.0 34.3, -118.5 34.3, -118.5 33.9))"), // LA area
+			// A present zero-valued complex object must not collapse to null.
+			Dimensions: &Dimensions{},
+			Location:   stringPtr("POINT(-118.2437 34.0522)"),                                                   // Los Angeles
+			Route:      stringPtr("LINESTRING(-118.2437 34.0522, -118.3687 34.1016)"),                           // LA to Beverly Hills
+			Area:       stringPtr("POLYGON((-118.5 33.9, -118.0 33.9, -118.0 34.3, -118.5 34.3, -118.5 33.9))"), // LA area
 		},
 	}
 }
