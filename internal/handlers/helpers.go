@@ -318,6 +318,14 @@ func (h *EntityHandler) parseQueryOptionsByNegotiatedVersion(r *http.Request, en
 		}
 	}
 
+	if query.HasCountOnlyExpand(queryOptions.Expand) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead || response.IsAtomFormat(r) ||
+			strings.HasSuffix(r.URL.Path, "/$count") || strings.HasSuffix(r.URL.Path, "/$ref") ||
+			preference.ParsePrefer(r).TrackChangesRequested || queryOptions.DeltaToken != nil ||
+			len(queryOptions.Apply) > 0 || queryOptions.Compute != nil || h.metadata.SingletonName != "" {
+			return nil, fmt.Errorf("count-only expansion requires an ordinary JSON entity read")
+		}
+	}
 	if queryOptions.HasPropertySelectOptions() && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return nil, fmt.Errorf("property select options require a read request")
 	}
@@ -724,6 +732,9 @@ func (h *EntityHandler) buildOrderedEntityResponseWithMetadata(result interface{
 				if !prop.IsNavigationProp {
 					continue
 				}
+				if opt := query.FindExpandOption(expandOptions, prop.Name, prop.JsonName); opt != nil && opt.CountOnly {
+					continue
+				}
 				if metadataLevel == "full" || slices.Contains(selectedNav, prop.JsonName) {
 					odataResponse.Set(prop.JsonName+"@odata.navigationLink", resourceURL+"/"+prop.JsonName)
 				}
@@ -821,12 +832,18 @@ func (h *EntityHandler) buildOrderedEntityResponseWithMetadata(result interface{
 					}
 				}
 
+				if opt := query.FindExpandOption(expandOptions, propMeta.Name, propMeta.JsonName); opt != nil && opt.CountOnly {
+					continue
+				}
 				// Include the expanded data
 				odataResponse.Set(jsonName, updatedValue)
 			} else {
 				// Handle navigation property based on metadata level
 				// Only add navigation link for full metadata (per OData v4 spec)
 				// Minimal and none metadata levels do not include navigation links
+				if opt := query.FindExpandOption(expandOptions, propMeta.Name, propMeta.JsonName); opt != nil && opt.CountOnly {
+					continue
+				}
 				if metadataLevel == "full" && r != nil {
 					// Build the key segment for the navigation link
 					keySegment := h.buildKeySegmentFromEntity(resultValue)

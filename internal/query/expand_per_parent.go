@@ -26,6 +26,12 @@ func ApplyPerParentExpand(db *gorm.DB, results interface{}, expandOptions []Expa
 	for i := range expandOptions {
 		expandOpt := &expandOptions[i]
 		navProp := findNavigationProperty(expandOpt.NavigationProperty, entityMetadata)
+		if expandOpt.CountOnly {
+			if err := loadCountOnlyExpand(db, parentValues, navProp, expandOpt, entityMetadata); err != nil {
+				return err
+			}
+			continue
+		}
 		if navProp != nil && navProp.IsManyToMany {
 			if err := loadManyToManyExpand(db, parentValues, navProp, expandOpt, entityMetadata); err != nil {
 				return err
@@ -568,7 +574,7 @@ func stripPagination(expandOpt ExpandOption) ExpandOption {
 func buildCompositeKey(values []interface{}) string {
 	if len(values) == 1 {
 		// Concrete types only: named types and custom formatters must retain
-		// fmt's exact %T:%v representation, as must composite keys.
+		// fmt's exact %T:%v representation.
 		switch value := normalizeKeyValue(values[0]).(type) {
 		case int:
 			return signedScalarKey("int:", int64(value))
@@ -604,7 +610,15 @@ func buildCompositeKey(values []interface{}) string {
 	var builder strings.Builder
 	for _, value := range values {
 		normalized := normalizeKeyValue(value)
-		_, _ = fmt.Fprintf(&builder, "%T:%v|", normalized, normalized)
+		component := fmt.Sprintf("%T:%v", normalized, normalized)
+		// Frame composite key components by length, not an ambiguous
+		// separator which may be part of a legitimate string key.
+		if len(values) > 1 {
+			builder.WriteString(strconv.Itoa(len(component)))
+			builder.WriteByte(':')
+		}
+		builder.WriteString(component)
+		builder.WriteByte('|')
 	}
 	return builder.String()
 }

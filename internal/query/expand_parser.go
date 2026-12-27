@@ -184,11 +184,14 @@ func parseSingleExpandCoreWithConfig(expandStr string, entityMetadata *metadata.
 
 	// The /$ref segment belongs to the expand path, before its options.
 	// Do not mistake an option-bearing reference path for a navigation name.
-	stripRef := func(path string) string {
+	stripSuffix := func(path string) string {
 		path = strings.TrimSpace(path)
 		if strings.HasSuffix(path, "/$ref") {
 			expand.IsRef = true
 			path = strings.TrimSuffix(path, "/$ref")
+		} else if strings.HasSuffix(path, "/$count") {
+			expand.Count, expand.CountOnly = true, true
+			path = strings.TrimSuffix(path, "/$count")
 		}
 		return path
 	}
@@ -199,7 +202,7 @@ func parseSingleExpandCoreWithConfig(expandStr string, entityMetadata *metadata.
 			return expand, fmt.Errorf("invalid expand syntax: %s", expandStr)
 		}
 
-		expand.NavigationProperty = stripRef(expandStr[:idx])
+		expand.NavigationProperty = stripSuffix(expandStr[:idx])
 		nestedOptions := expandStr[idx+1 : len(expandStr)-1]
 
 		var targetMetadata *metadata.EntityMetadata
@@ -216,7 +219,14 @@ func parseSingleExpandCoreWithConfig(expandStr string, entityMetadata *metadata.
 			return expand, err
 		}
 	} else {
-		expand.NavigationProperty = stripRef(expandStr)
+		expand.NavigationProperty = stripSuffix(expandStr)
+	}
+
+	if expand.CountOnly && validateMetadata && entityMetadata != nil {
+		prop := entityMetadata.FindNavigationProperty(expand.NavigationProperty)
+		if prop == nil || !prop.NavigationIsArray {
+			return expand, fmt.Errorf("count-only expansion requires a collection-valued navigation property")
+		}
 	}
 
 	if expand.IsRef && (len(expand.Select) > 0 || len(expand.Expand) > 0 || expand.Levels != nil || expand.Compute != nil) {
@@ -254,6 +264,9 @@ func parseNestedExpandOptionsCoreWithConfig(expand *ExpandOption, optionsStr str
 
 		eqIdx := strings.Index(part, "=")
 		if eqIdx == -1 {
+			if expand.CountOnly {
+				return fmt.Errorf("invalid count-only expansion option %q", part)
+			}
 			continue
 		}
 
@@ -263,6 +276,9 @@ func parseNestedExpandOptionsCoreWithConfig(expand *ExpandOption, optionsStr str
 			key = normalizeQueryOptionKey(key)
 		}
 		key = strings.ToLower(key)
+		if expand.CountOnly && key != "$filter" {
+			return fmt.Errorf("unsupported count-only expansion option %q", key)
+		}
 		if seenOptions[key] {
 			return fmt.Errorf("nested query option %q must not appear more than once per expand item", key)
 		}

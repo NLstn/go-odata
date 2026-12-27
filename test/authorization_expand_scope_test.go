@@ -164,6 +164,18 @@ func testAuthorizedExpansionScope(t *testing.T, dialector gorm.Dialector) {
 						}
 					}
 
+					params.Set("$expand", "Items/$count($filter=Active eq true)")
+					only := authorizationRequest(svc, http.MethodGet, "/ExpansionGroups?"+params.Encode(), "", map[string]string{"OData-MaxVersion": version})
+					var countOnly struct{ Value []map[string]interface{} }
+					if only.Code != http.StatusOK || json.Unmarshal(only.Body.Bytes(), &countOnly) != nil || len(countOnly.Value) != len(tc.counts) {
+						t.Fatalf("count-only policy: %d %s", only.Code, only.Body)
+					}
+					for i, row := range countOnly.Value {
+						if _, ok := row["Items"]; ok || row["Items@odata.count"] != float64(tc.counts[i]) {
+							t.Fatalf("incorrect count-only policy: %s", only.Body)
+						}
+					}
+
 				})
 			}
 		})

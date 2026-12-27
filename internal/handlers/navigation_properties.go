@@ -141,7 +141,7 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 				continue
 			}
 			for _, value := range vals {
-				if option == "expand" && !strings.Contains(strings.ToLower(value), "select") {
+				if option == "expand" && !strings.Contains(strings.ToLower(value), "select") && !strings.Contains(strings.ToLower(value), "/$count") {
 					continue
 				}
 				if !strings.Contains(value, "(") && len(query.SelectedOperations(strings.Split(value, ","))) == 0 && len(query.SelectedAnnotations(strings.Split(value, ","))) == 0 && (!strings.Contains(value, "/") || !strings.Contains(strings.ToLower(value), "/$count")) {
@@ -161,6 +161,10 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 					return
 				}
 
+				if query.HasCountOnlyExpand(options.Expand) {
+					h.writeInvalidQueryError(w, r, fmt.Errorf("count-only expansion on direct single navigation is not supported"))
+					return
+				}
 				if options.HasPropertySelectOptions() {
 					if options.Top != nil || options.Skip != nil || options.Filter != nil || options.Count || len(options.OrderBy) > 0 || options.Search != "" || len(options.Expand) > 0 || options.Index || options.SkipToken != nil {
 						h.writeInvalidQueryError(w, r, fmt.Errorf("unsupported entity query options with structural collection selection on single navigation"))
