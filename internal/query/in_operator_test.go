@@ -28,9 +28,9 @@ func TestInOperator_Basic(t *testing.T) {
 			expectErr: false,
 		},
 		{
-			name:      "in operator with empty collection - should be rejected",
+			name:      "in operator with empty list (OData 4.02)",
 			filter:    "Category in ()",
-			expectErr: true,
+			expectErr: false,
 		},
 		{
 			name:      "in operator with float values",
@@ -190,9 +190,11 @@ func TestInOperator_SQLGeneration(t *testing.T) {
 			expectErr:    false,
 		},
 		{
-			name:      "in operator with empty collection - should be rejected",
-			filter:    "Category in ()",
-			expectErr: true,
+			name:         "in operator with empty list (OData 4.02)",
+			filter:       "Category in ()",
+			expectedSQL:  "1 = 0",
+			expectedArgs: 0,
+			expectErr:    false,
 		},
 	}
 

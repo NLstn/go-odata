@@ -1144,7 +1144,7 @@ func buildLambdaCondition(dialect string, filter *FilterExpression, entityMetada
 		sql = fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s AND (%s))",
 			quoteIdent(dialect, relatedTableName), joinCondition, predicateSQL)
 	} else {
-		sql = fmt.Sprintf("NOT EXISTS (SELECT 1 FROM %s WHERE %s AND NOT (%s))",
+		sql = fmt.Sprintf("NOT EXISTS (SELECT 1 FROM %s WHERE %s AND CASE WHEN (%s) THEN 1 ELSE 0 END = 0)",
 			quoteIdent(dialect, relatedTableName), joinCondition, predicateSQL)
 	}
 
@@ -1237,7 +1237,7 @@ func buildManyToManyLambdaCondition(dialect string, filter *FilterExpression, en
 	if filter.Operator == OpAny {
 		sql = fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s AND (%s))", fromClause, correlateCondition, predicateSQL)
 	} else {
-		sql = fmt.Sprintf("NOT EXISTS (SELECT 1 FROM %s WHERE %s AND NOT (%s))", fromClause, correlateCondition, predicateSQL)
+		sql = fmt.Sprintf("NOT EXISTS (SELECT 1 FROM %s WHERE %s AND CASE WHEN (%s) THEN 1 ELSE 0 END = 0)", fromClause, correlateCondition, predicateSQL)
 	}
 
 	return sql, predicateArgs
@@ -1270,6 +1270,23 @@ func buildFilterConditionForLambda(dialect string, filter *FilterExpression, nav
 		return "", nil
 	}
 
+	if filter.IsNot {
+		positive := *filter
+		positive.IsNot = false
+		sql, args := buildFilterConditionForLambda(dialect, &positive, navTargetMetadata, tableQualifier)
+		if sql == "" {
+			return "", nil
+		}
+		return "NOT (" + sql + ")", args
+	}
+	if filter.Property == "" && filter.Left == nil && filter.Right == nil {
+		if value, ok := filter.Value.(bool); ok {
+			if value {
+				return "1 = 1", nil
+			}
+			return "1 = 0", nil
+		}
+	}
 	if filter.Logical != "" {
 		return buildLogicalConditionForLambda(dialect, filter, navTargetMetadata, tableQualifier)
 	}
@@ -1299,35 +1316,19 @@ func buildFilterConditionForLambda(dialect string, filter *FilterExpression, nav
 	}
 
 	switch filter.Operator {
-	case OpEqual:
+	case OpEqual, OpNotEqual, OpGreaterThan, OpGreaterThanOrEqual, OpLessThan, OpLessThanOrEqual, OpIn:
+		return buildClientLiteralComparison(dialect, filter.Operator, columnName, filter.Value, navTargetMetadata, comparisonMayBeNull(navTargetMetadata, filter.Property))
+	case OpContains, OpStartsWith, OpEndsWith:
 		if filter.Value == nil {
-			return fmt.Sprintf("%s IS NULL", columnName), []interface{}{}
+			return "NULL = 1", nil
 		}
-		return fmt.Sprintf("%s = ?", columnName), []interface{}{filter.Value}
-	case OpNotEqual:
-		if filter.Value == nil {
-			return fmt.Sprintf("%s IS NOT NULL", columnName), []interface{}{}
-		}
-		return fmt.Sprintf("%s != ?", columnName), []interface{}{filter.Value}
-	case OpGreaterThan:
-		return fmt.Sprintf("%s > ?", columnName), []interface{}{filter.Value}
-	case OpGreaterThanOrEqual:
-		return fmt.Sprintf("%s >= ?", columnName), []interface{}{filter.Value}
-	case OpLessThan:
-		return fmt.Sprintf("%s < ?", columnName), []interface{}{filter.Value}
-	case OpLessThanOrEqual:
-		return fmt.Sprintf("%s <= ?", columnName), []interface{}{filter.Value}
-	case OpContains:
-		return buildLikeComparison(dialect, columnName, filter.Value, true, true)
-	case OpStartsWith:
-		return buildLikeComparison(dialect, columnName, filter.Value, false, true)
-	case OpEndsWith:
-		return buildLikeComparison(dialect, columnName, filter.Value, true, false)
+		return buildLikeComparison(dialect, columnName, filter.Value, filter.Operator != OpStartsWith, filter.Operator != OpEndsWith)
 	case OpMatchesPattern:
 		return buildRegexComparison(dialect, columnName, filter.Value)
 	default:
 		return "", nil
 	}
+
 }
 
 // buildLogicalConditionForLambda builds a logical condition for lambda predicates

@@ -84,7 +84,7 @@ jobs:
         echo "Started complianceserver (pid $!)"
 
     - name: Run compliance suite
-      uses: NLstn/odata-compliance-suite@8dbe0bbeb5e21378df7bd2ecebb4794c19807832 # Canonical function comparison regressions
+      uses: NLstn/odata-compliance-suite@45356bda859942d376a575c6c8f4e120c035b96c # Lambda null and empty IN regressions
       with:
         server: http://localhost:9090
         timeout: 60
@@ -100,7 +100,7 @@ jobs:
         echo "Started non-UTC PostgreSQL session (pid $!)"
 
     - name: Verify DateTimeOffset with a non-UTC PostgreSQL session
-      uses: NLstn/odata-compliance-suite@8dbe0bbeb5e21378df7bd2ecebb4794c19807832 # Canonical function comparison regressions
+      uses: NLstn/odata-compliance-suite@45356bda859942d376a575c6c8f4e120c035b96c # Lambda null and empty IN regressions
       with:
         server: http://localhost:9091
         pattern: 11.3.2_filter_date_functions
