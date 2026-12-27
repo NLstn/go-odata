@@ -31,7 +31,7 @@ func addNavigationLinks(data interface{}, metadata EntityMetadataProvider, expan
 		annotationFilter = pref.IncludeAnnotations
 	}
 
-	propertyOptions := HasCollectionSelectOptions(r) && fullMetadata != nil
+	propertyOptions := HasPropertySelectOptions(r) && fullMetadata != nil
 	for i := 0; i < dataValue.Len(); i++ {
 		entity := dataValue.Index(i)
 
@@ -395,14 +395,14 @@ func WriteODataEntityFromNavigationPath(w http.ResponseWriter, r *http.Request, 
 	entityMap := AcquireOrderedMapWithCapacity(capacity)
 	if metadataLevel != "none" {
 		contextURL := baseURL + "/$metadata#" + contextPath + "/$entity"
-		if HasCollectionSelectOptions(r) {
-			contextURL = BuildEntityContextURL(r, contextPath, collectionSelectProjection(r))
+		if HasPropertySelectOptions(r) {
+			contextURL = BuildEntityContextURL(r, contextPath, complexContextProjection(r, propertySelectProjection(r)))
 		}
 		entityMap.Set("@odata.context", contextURL)
 	}
 	projected := false
-	if HasCollectionSelectOptions(r) && fullMetadata != nil {
-		selected := collectionSelectProjection(r)
+	if HasPropertySelectOptions(r) && fullMetadata != nil {
+		selected := propertySelectProjection(r)
 		if selectedMap, ok := query.ApplySelectToEntity(entity, selected, fullMetadata, nil).(map[string]interface{}); ok {
 			selectedMap = processMapEntity(reflect.ValueOf(selectedMap), md, nil, nil, selected, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter)
 			for key, value := range selectedMap {
@@ -419,12 +419,12 @@ func WriteODataEntityFromNavigationPath(w http.ResponseWriter, r *http.Request, 
 	if !projected {
 		processStructEntityOrderedInto(entityMap, entityValue, md, nil, nil, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter)
 	}
-	if err := ApplyCollectionSelectOptions(r, entityMap); err != nil {
+	if err := ApplyPropertySelectOptions(r, entityMap); err != nil {
 		entityMap.Release()
-		return WriteError(w, r, http.StatusInternalServerError, "Internal Server Error", "Invalid structural collection response")
+		return WriteError(w, r, http.StatusInternalServerError, "Internal Server Error", "Invalid property select response")
 	}
 
-	if HasCollectionSelectOptions(r) {
+	if HasPropertySelectOptions(r) {
 		w.Header().Set("Content-Type", BuildJSONContentType(r))
 	} else {
 		w.Header().Set("Content-Type", fmt.Sprintf("application/json;odata.metadata=%s", metadataLevel))

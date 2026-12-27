@@ -141,7 +141,7 @@ func (h *EntityHandler) parseModificationQueryOptions(r *http.Request) (*query.Q
 	if err != nil {
 		return nil, err
 	}
-	if len(queryOptions.SelectCollections) > 0 || queryOptions.Filter != nil || len(queryOptions.OrderBy) > 0 || queryOptions.Count ||
+	if queryOptions.HasPropertySelectOptions() || queryOptions.Filter != nil || len(queryOptions.OrderBy) > 0 || queryOptions.Count ||
 		queryOptions.Search != "" || len(queryOptions.Apply) > 0 || queryOptions.Compute != nil ||
 		queryOptions.SkipToken != nil || queryOptions.DeltaToken != nil {
 		return nil, &requestError{
@@ -263,9 +263,9 @@ func (h *EntityHandler) writeEntityResponseWithETag(w http.ResponseWriter, r *ht
 	}
 
 	odataResponse := h.buildOrderedEntityResponseWithMetadata(result, contextURL, metadataLevel, r, etagValue, expandOptions, selectedProps)
-	if err := response.ApplyCollectionSelectOptions(r, odataResponse); err != nil {
-		h.logger.Error("Error applying structural collection select", "error", err)
-		if writeErr := response.WriteError(w, r, http.StatusInternalServerError, "Internal Server Error", "Invalid structural collection response"); writeErr != nil {
+	if err := response.ApplyPropertySelectOptions(r, odataResponse); err != nil {
+		h.logger.Error("Error applying property select", "error", err)
+		if writeErr := response.WriteError(w, r, http.StatusInternalServerError, "Internal Server Error", "Invalid property select response"); writeErr != nil {
 			h.logger.Error("Error writing error response", "error", writeErr)
 		}
 		return

@@ -13,36 +13,40 @@ import (
 	"github.com/nlstn/go-odata/internal/query"
 )
 
-type collectionSelectContextKey struct{}
-type collectionSelectContext struct {
+type propertySelectContextKey struct{}
+type propertySelectContext struct {
 	options  []query.CollectionSelectOption
+	complex  []query.ComplexSelectOption
 	selected []string
 }
 
-// WithCollectionSelectOptions passes validated property-local options to the
+// WithPropertySelectOptions passes validated property-local options to the
 // response writers. Never reparse them in the serialization phase.
-func WithCollectionSelectOptions(r *http.Request, options *query.QueryOptions) *http.Request {
-	if options == nil || len(options.SelectCollections) == 0 {
+func WithPropertySelectOptions(r *http.Request, options *query.QueryOptions) *http.Request {
+	if !options.HasPropertySelectOptions() {
 		return r
 	}
-	return r.WithContext(context.WithValue(r.Context(), collectionSelectContextKey{}, collectionSelectContext{options.SelectCollections, options.Select}))
+	return r.WithContext(context.WithValue(r.Context(), propertySelectContextKey{}, propertySelectContext{options.SelectCollections, options.SelectComplex, options.Select}))
 }
 func collectionSelectOptions(r *http.Request) []query.CollectionSelectOption {
-	if selection, ok := r.Context().Value(collectionSelectContextKey{}).(collectionSelectContext); ok {
+	if selection, ok := r.Context().Value(propertySelectContextKey{}).(propertySelectContext); ok {
 		return selection.options
 	}
 	return nil
 }
 
-func collectionSelectProjection(r *http.Request) []string {
-	if selection, ok := r.Context().Value(collectionSelectContextKey{}).(collectionSelectContext); ok {
+func propertySelectProjection(r *http.Request) []string {
+	if selection, ok := r.Context().Value(propertySelectContextKey{}).(propertySelectContext); ok {
 		return selection.selected
 	}
 	return nil
 }
 
-// HasCollectionSelectOptions reports whether the validated response-local options are present.
-func HasCollectionSelectOptions(r *http.Request) bool { return len(collectionSelectOptions(r)) > 0 }
+// HasPropertySelectOptions reports whether the validated response-local options are present.
+func HasPropertySelectOptions(r *http.Request) bool {
+	selection, ok := r.Context().Value(propertySelectContextKey{}).(propertySelectContext)
+	return ok && (len(selection.options) > 0 || len(selection.complex) > 0)
+}
 
 // collectionStrings uses the JSON representation of a declared string
 // collection, preserving custom collection marshalers and never taking
@@ -91,12 +95,12 @@ func collectionStrings(value interface{}) ([]string, error) {
 	return result, nil
 }
 
-// ApplyCollectionSelectOptions operates only on the already materialized
+// ApplyPropertySelectOptions operates only on the already materialized
 // response representation. An absent (e.g. redacted) property stays absent.
 // Count uses the collection size before local top/skip.
-func ApplyCollectionSelectOptions(r *http.Request, object interface{}) error {
+func ApplyPropertySelectOptions(r *http.Request, object interface{}) error {
 	options := collectionSelectOptions(r)
-	if len(options) == 0 {
+	if !HasPropertySelectOptions(r) {
 		return nil
 	}
 	var values map[string]interface{}
@@ -176,17 +180,30 @@ func ApplyCollectionSelectOptions(r *http.Request, object interface{}) error {
 		}
 		set(option.Property, values)
 	}
+	if selection, ok := r.Context().Value(propertySelectContextKey{}).(propertySelectContext); ok {
+		for _, option := range selection.complex {
+			raw, exists := values[option.Property]
+			if !exists {
+				continue
+			}
+			computed, err := applyComplexSelect(r, raw, option)
+			if err != nil {
+				return err
+			}
+			set(option.Property, computed)
+		}
+	}
 	return nil
 }
 
-// applyCollectionSelectToItems rewrites only the response maps prepared by
+// applyPropertySelectToItems rewrites only the response maps prepared by
 // addNavigationLinks; that writer copies any maps supplied by data sources or hooks.
-func applyCollectionSelectToItems(r *http.Request, items []interface{}) error {
-	if len(collectionSelectOptions(r)) == 0 {
+func applyPropertySelectToItems(r *http.Request, items []interface{}) error {
+	if !HasPropertySelectOptions(r) {
 		return nil
 	}
 	for _, obj := range items {
-		if err := ApplyCollectionSelectOptions(r, obj); err != nil {
+		if err := ApplyPropertySelectOptions(r, obj); err != nil {
 			return err
 		}
 	}

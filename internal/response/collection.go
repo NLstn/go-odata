@@ -139,7 +139,7 @@ func writeODataCollectionWithNavigationResponse(w http.ResponseWriter, r *http.R
 	// the per-entity OrderedMap/map intermediate. Expanded navigation properties are
 	// handled inline. Requests that need per-item OrderedMap rewriting (Prefer:
 	// omit-values, $index) keep the slow path.
-	if fastSlice, ok := canFastWriteCollection(data, fullMetadata); ok && len(collectionSelectOptions(r)) == 0 {
+	if fastSlice, ok := canFastWriteCollection(data, fullMetadata); ok && !HasPropertySelectOptions(r) {
 		pref := preference.ParsePrefer(r)
 		if pref.OmitValues == nil && !shouldAddIndexAnnotations(r) {
 			var annotationFilter *string
@@ -167,9 +167,9 @@ func writeODataCollectionWithNavigationResponse(w http.ResponseWriter, r *http.R
 	if transformedData == nil {
 		transformedData = []interface{}{}
 	}
-	if err := applyCollectionSelectToItems(r, transformedData); err != nil {
+	if err := applyPropertySelectToItems(r, transformedData); err != nil {
 		releaseOrderedMaps(transformedData)
-		return WriteError(w, r, http.StatusInternalServerError, "Internal Server Error", "Invalid structural collection response")
+		return WriteError(w, r, http.StatusInternalServerError, "Internal Server Error", "Invalid property select response")
 	}
 
 	// Honor Prefer: omit-values=nulls by removing null-valued properties from each item.

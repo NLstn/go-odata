@@ -15,6 +15,7 @@ type QueryOptions struct {
 	Filter            *FilterExpression
 	Select            []string
 	SelectCollections []CollectionSelectOption // nested options on declared structural collections
+	SelectComplex     []ComplexSelectOption    // nested compute on single complex values
 	Expand            []ExpandOption
 	OrderBy           []OrderByItem
 	Top               *int
@@ -27,6 +28,11 @@ type QueryOptions struct {
 	Compute           *ComputeTransformation // Standalone $compute option
 	Index             bool                   // $index query option - adds @odata.index annotations
 	SchemaVersion     *string                // $schemaversion query option - for metadata versioning
+}
+
+// HasPropertySelectOptions reports whether response-local property projections are needed.
+func (o *QueryOptions) HasPropertySelectOptions() bool {
+	return o != nil && (len(o.SelectCollections) > 0 || len(o.SelectComplex) > 0)
 }
 
 // CollectionSelectOption describes a property-local projection of a declared
@@ -512,8 +518,8 @@ func ParseQueryOptionsWithConfigAndCaseSensitivity(queryParams url.Values, entit
 	if err := parseComputeOption(queryParams, entityMetadata, options, config); err != nil {
 		return nil, err
 	}
-	if len(options.SelectCollections) > 0 && (len(options.Apply) > 0 || options.Compute != nil || options.DeltaToken != nil) {
-		return nil, fmt.Errorf("structural collection select options cannot be combined with $apply, $compute or $deltatoken")
+	if options.HasPropertySelectOptions() && (len(options.Apply) > 0 || options.Compute != nil || options.DeltaToken != nil) {
+		return nil, fmt.Errorf("property select options cannot be combined with $apply, $compute or $deltatoken")
 	}
 
 	if err := parseIndexOption(queryParams, options); err != nil {
@@ -758,6 +764,21 @@ func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.Ent
 				continue
 			}
 			if prop := entityMetadata.FindProperty(navPropName); prop != nil && prop.IsComplexType {
+				complex, handled, err := parseComplexComputeSelect(part, prop, caseInsensitive)
+				if err != nil {
+					return nil, nil, err
+				}
+				if handled {
+					if optionPaths[prop.JsonName] {
+						return nil, nil, fmt.Errorf("select options for property %q must not appear more than once", navPropName)
+					}
+					optionPaths[prop.JsonName] = true
+					options.SelectComplex = append(options.SelectComplex, complex)
+					// Keep the full complex value through database projection and
+					// read hooks. Evaluate only the authorized response value.
+					selectedProps = append(selectedProps, prop.JsonName)
+					continue
+				}
 				complexSelects, err := parseComplexSelectItem(part, prop, navPropName, prop.JsonName, optionPaths, caseInsensitive)
 				if err != nil {
 					return nil, nil, err
@@ -826,6 +847,52 @@ func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.Ent
 		selectedProps = deduped
 	}
 
+	for i := range options.SelectComplex {
+		option := &options.SelectComplex[i]
+		for _, raw := range parts {
+			name := strings.TrimSpace(raw)
+			if name == "*" {
+				option.IncludeValue = true
+				continue
+			}
+			if strings.Contains(name, "(") {
+				continue
+			}
+			root, member, hasMember := strings.Cut(name, "/")
+			prop := entityMetadata.FindProperty(root)
+			if prop == nil || prop.JsonName != option.Property {
+				continue
+			}
+			if !hasMember {
+				option.IncludeValue = true
+				continue
+			}
+			if memberProp := prop.FindComplexField(member); memberProp != nil && memberProp.JsonName != "-" {
+				member = memberProp.JsonName
+			} else if !slices.ContainsFunc(option.Expressions, func(expr ComplexSelectExpression) bool { return expr.Alias == member }) {
+				return nil, nil, fmt.Errorf("unsupported complex compute selection %q", name)
+			}
+			if len(option.Select) > 0 && !slices.Contains(option.Select, member) {
+				option.Select = append(option.Select, member)
+			}
+		}
+		// The root complex value is already retained. Other member paths
+		// describe output, including computed aliases that do not exist
+		// as physical columns on the declared model.
+		seenRoot := false
+		selectedProps = slices.DeleteFunc(selectedProps, func(name string) bool {
+			root, _, hasMember := strings.Cut(name, "/")
+			prop := entityMetadata.FindProperty(root)
+			if prop == nil || prop.JsonName != option.Property {
+				return false
+			}
+			if hasMember || seenRoot {
+				return true
+			}
+			seenRoot = true
+			return false
+		})
+	}
 	selectedProps, err = resolveSelectKeys(selectedProps, entityMetadata)
 	if err != nil {
 		return nil, nil, err
