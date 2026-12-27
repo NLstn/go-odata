@@ -47,6 +47,10 @@ func TestMaxInClauseSize(t *testing.T) {
 		t.Fatalf("Failed to register entity: %v", err)
 	}
 
+	if err := db.Create(&TestSecurityEntity{ID: 1, Name: "fixture"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	// Test case 1: IN clause within limit should succeed
 	t.Run("WithinLimit", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/TestSecurityEntities?$filter=ID%20in%20(1,2,3,4,5)", nil)
@@ -75,15 +79,15 @@ func TestMaxInClauseSize(t *testing.T) {
 		}
 	})
 
-	// Test case 3: Empty IN clause must be rejected (OData 4.01 ABNF requires non-empty list)
+	// Test case 3: Empty IN is valid in OData 4.02 and must match no rows.
 	t.Run("EmptyIN", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/TestSecurityEntities?$filter=ID%20in%20()", nil)
 		w := httptest.NewRecorder()
 		service.ServeHTTP(w, req)
 
-		// Empty IN clause is invalid per OData 4.01 spec
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("Expected status 400, got %d. Body: %s", w.Code, w.Body.String())
+		var body struct{ Value []TestSecurityEntity }
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Value) != 0 {
+			t.Fatalf("expected empty result, got %d: %s", w.Code, w.Body.String())
 		}
 	})
 }

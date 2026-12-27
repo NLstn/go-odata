@@ -174,8 +174,8 @@ func compileCollectionComparison(n *ComparisonExpr, maxIn int) (collectionValueE
 	op := n.Operator
 	if op == "in" {
 		list, ok := n.Right.(*CollectionExpr)
-		if !ok || len(list.Values) == 0 {
-			return collectionValueExpr{}, fmt.Errorf("in requires a non-empty list")
+		if !ok {
+			return collectionValueExpr{}, fmt.Errorf("in requires a literal list")
 		}
 		if maxIn > 0 && len(list.Values) > maxIn {
 			return collectionValueExpr{}, fmt.Errorf("in list exceeds configured limit")
