@@ -2,6 +2,7 @@ package response
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -30,8 +31,33 @@ func addNavigationLinks(data interface{}, metadata EntityMetadataProvider, expan
 		annotationFilter = pref.IncludeAnnotations
 	}
 
+	propertyOptions := HasCollectionSelectOptions(r) && fullMetadata != nil
 	for i := 0; i < dataValue.Len(); i++ {
 		entity := dataValue.Index(i)
+
+		if propertyOptions {
+			// Flat projection normally happens in the fast writer. Preserve
+			// the typed collection passed to AfterRead hooks and project only
+			// now, after their authorization/redaction decisions.
+			for entity.Kind() == reflect.Interface || entity.Kind() == reflect.Pointer {
+				if entity.IsNil() {
+					break
+				}
+				entity = entity.Elem()
+			}
+			if entity.Kind() == reflect.Struct {
+				entity = reflect.ValueOf(query.ApplySelectToEntity(entity.Interface(), selectedProps, fullMetadata, expandOptions))
+			}
+			if entity.Kind() == reflect.Map {
+				if row, ok := entity.Interface().(map[string]interface{}); ok {
+					entity = reflect.ValueOf(maps.Clone(row))
+				}
+			}
+			if (entity.Kind() != reflect.Struct && entity.Kind() != reflect.Map) || (entity.Kind() == reflect.Map && entity.IsNil()) {
+				result[i] = nil
+				continue
+			}
+		}
 
 		if entity.Kind() == reflect.Map {
 			entityMap := processMapEntity(entity, metadata, expandOptions, selectedNavProps, selectedProps, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter)
@@ -368,11 +394,41 @@ func WriteODataEntityFromNavigationPath(w http.ResponseWriter, r *http.Request, 
 	capacity := entityValue.NumField() + 4
 	entityMap := AcquireOrderedMapWithCapacity(capacity)
 	if metadataLevel != "none" {
-		entityMap.Set("@odata.context", baseURL+"/$metadata#"+contextPath+"/$entity")
+		contextURL := baseURL + "/$metadata#" + contextPath + "/$entity"
+		if HasCollectionSelectOptions(r) {
+			contextURL = BuildEntityContextURL(r, contextPath, collectionSelectProjection(r))
+		}
+		entityMap.Set("@odata.context", contextURL)
 	}
-	processStructEntityOrderedInto(entityMap, entityValue, md, nil, nil, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter)
+	projected := false
+	if HasCollectionSelectOptions(r) && fullMetadata != nil {
+		selected := collectionSelectProjection(r)
+		if selectedMap, ok := query.ApplySelectToEntity(entity, selected, fullMetadata, nil).(map[string]interface{}); ok {
+			selectedMap = processMapEntity(reflect.ValueOf(selectedMap), md, nil, nil, selected, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter)
+			for key, value := range selectedMap {
+				entityMap.Set(key, value)
+			}
+			if metadataLevel != "none" && fullMetadata.ETagProperty != nil {
+				if current := etag.Generate(entity, fullMetadata); current != "" {
+					entityMap.Set("@odata.etag", current)
+				}
+			}
+			projected = true
+		}
+	}
+	if !projected {
+		processStructEntityOrderedInto(entityMap, entityValue, md, nil, nil, baseURL, entitySetName, metadataLevel, fullMetadata, annotationFilter)
+	}
+	if err := ApplyCollectionSelectOptions(r, entityMap); err != nil {
+		entityMap.Release()
+		return WriteError(w, r, http.StatusInternalServerError, "Internal Server Error", "Invalid structural collection response")
+	}
 
-	w.Header().Set("Content-Type", fmt.Sprintf("application/json;odata.metadata=%s", metadataLevel))
+	if HasCollectionSelectOptions(r) {
+		w.Header().Set("Content-Type", BuildJSONContentType(r))
+	} else {
+		w.Header().Set("Content-Type", fmt.Sprintf("application/json;odata.metadata=%s", metadataLevel))
+	}
 
 	if r.Method == http.MethodHead {
 		buf, err := entityMap.marshalToPooledBuffer()

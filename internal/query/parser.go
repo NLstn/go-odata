@@ -12,20 +12,31 @@ import (
 
 // QueryOptions represents parsed OData query options
 type QueryOptions struct {
-	Filter        *FilterExpression
-	Select        []string
-	Expand        []ExpandOption
-	OrderBy       []OrderByItem
-	Top           *int
-	Skip          *int
-	SkipToken     *string // Skip token for server-driven paging
-	DeltaToken    *string
-	Count         bool
-	Apply         []ApplyTransformation
-	Search        string                 // Search query string
-	Compute       *ComputeTransformation // Standalone $compute option
-	Index         bool                   // $index query option - adds @odata.index annotations
-	SchemaVersion *string                // $schemaversion query option - for metadata versioning
+	Filter            *FilterExpression
+	Select            []string
+	SelectCollections []CollectionSelectOption // nested options on declared structural collections
+	Expand            []ExpandOption
+	OrderBy           []OrderByItem
+	Top               *int
+	Skip              *int
+	SkipToken         *string // Skip token for server-driven paging
+	DeltaToken        *string
+	Count             bool
+	Apply             []ApplyTransformation
+	Search            string                 // Search query string
+	Compute           *ComputeTransformation // Standalone $compute option
+	Index             bool                   // $index query option - adds @odata.index annotations
+	SchemaVersion     *string                // $schemaversion query option - for metadata versioning
+}
+
+// CollectionSelectOption describes a property-local projection of a declared
+// structural collection. Its pagination never affects the parent entity set.
+type CollectionSelectOption struct {
+	Property string
+	Top      *int
+	Skip     *int
+	Count    bool
+	OrderBy  *OrderByItem
 }
 
 // ParserConfig contains configuration options for query parsing
@@ -497,6 +508,9 @@ func ParseQueryOptionsWithConfigAndCaseSensitivity(queryParams url.Values, entit
 	if err := parseComputeOption(queryParams, entityMetadata, options, config); err != nil {
 		return nil, err
 	}
+	if len(options.SelectCollections) > 0 && (len(options.Apply) > 0 || options.Compute != nil || options.DeltaToken != nil) {
+		return nil, fmt.Errorf("structural collection select options cannot be combined with $apply, $compute or $deltatoken")
+	}
 
 	if err := parseIndexOption(queryParams, options); err != nil {
 		return nil, err
@@ -586,7 +600,7 @@ func parseFilterOption(queryParams url.Values, entityMetadata *metadata.EntityMe
 // parseSelectOption parses the $select query parameter
 func parseSelectOption(queryParams url.Values, entityMetadata *metadata.EntityMetadata, options *QueryOptions, config *ParserConfig, caseInsensitive bool) error {
 	if selectStr := queryParams.Get("$select"); selectStr != "" {
-		selectedProps, selectedExpands, err := parseSelectWithNestedOptions(selectStr, entityMetadata, config, caseInsensitive)
+		selectedProps, selectedExpands, err := parseSelectWithNestedOptions(selectStr, entityMetadata, config, caseInsensitive, options)
 		if err != nil {
 			return fmt.Errorf("invalid $select: %w", err)
 		}
@@ -646,7 +660,7 @@ func parseSelectOption(queryParams url.Values, entityMetadata *metadata.EntityMe
 	return nil
 }
 
-func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.EntityMetadata, config *ParserConfig, caseInsensitive bool) ([]string, []ExpandOption, error) {
+func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.EntityMetadata, config *ParserConfig, caseInsensitive bool, options *QueryOptions) ([]string, []ExpandOption, error) {
 	parts := parseSelect(selectStr)
 	selectedProps := make([]string, 0, len(parts))
 	selectedExpands := make([]ExpandOption, 0)
@@ -669,6 +683,19 @@ func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.Ent
 		}
 
 		if entityMetadata != nil {
+			if prop := entityMetadata.FindProperty(navPropName); prop != nil && prop.IsStringCollection && caseInsensitive {
+				if optionPaths[prop.JsonName] {
+					return nil, nil, fmt.Errorf("select options for property %q must not appear more than once", navPropName)
+				}
+				optionPaths[prop.JsonName] = true
+				collection, err := parseCollectionSelectItem(part[openIdx+1:len(part)-1], prop.JsonName)
+				if err != nil {
+					return nil, nil, err
+				}
+				options.SelectCollections = append(options.SelectCollections, collection)
+				selectedProps = append(selectedProps, prop.JsonName)
+				continue
+			}
 			if prop := entityMetadata.FindProperty(navPropName); prop != nil && prop.IsComplexType {
 				complexSelects, err := parseComplexSelectItem(part, prop, navPropName, prop.JsonName, optionPaths, caseInsensitive)
 				if err != nil {

@@ -279,6 +279,7 @@ type Product struct {
 	Quantity        QuantityValue     `json:"Quantity" odata:"default=0"`
 	Weight          float32           `json:"Weight" odata:"default=0"`
 	Data            []byte            `json:"Data,omitempty" odata:"nullable"`
+	Labels          FixtureLabels     `json:"Labels"`
 	ReleaseDate     *ReleaseDateValue `json:"ReleaseDate,omitempty" odata:"nullable"`
 	OpenTime        *TimeOfDayValue   `json:"OpenTime,omitempty" odata:"nullable"`
 	ShippingTime    *DurationValue    `json:"ShippingTime,omitempty" odata:"nullable"`
@@ -350,6 +351,7 @@ func GetSampleProducts() []Product {
 		// Kept as "Laptop" name for backward compatibility with primitive type tests
 		{
 			Name:             "Laptop",
+			Labels:           FixtureLabels{"portable", "featured"},
 			Price:            999.99,
 			Rating:           200,
 			Temperature:      -10,
