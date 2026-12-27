@@ -73,6 +73,10 @@ type FilterExpression = query.FilterExpression
 // property-to-property comparisons.
 const FilterValueProperty = query.FilterValueProperty
 
+// FilterPropertyOperand represents a property reference in a canonical function
+// argument list; ordinary strings in that list remain literal values.
+type FilterPropertyOperand = query.FilterPropertyOperand
+
 // OrderByItem re-exports the parsed $orderby item type for external consumers.
 type OrderByItem = query.OrderByItem
 

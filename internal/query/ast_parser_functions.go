@@ -308,67 +308,43 @@ func convertConcatFunctionWithContext(n *FunctionCallExpr, entityMetadata *metad
 	if len(n.Args) != 2 {
 		return nil, errConcatRequires2Args
 	}
-
-	// First argument can be a literal, property, or function call
-	var firstArg interface{}
-	var property string
-
-	if lit, ok := n.Args[0].(*LiteralExpr); ok {
-		// First argument is a literal
-		firstArg = lit.Value
-		property = "" // Empty property indicates literal-based concat
-	} else if ident, ok := n.Args[0].(*IdentifierExpr); ok {
-		// First argument is a property
-		property = ident.Name
-		// Validate property exists (either in entity metadata or as a computed alias)
-		hasComputedAlias := ctx != nil && ctx.hasComputedAlias(property)
-		if ctx != nil && !ctx.propertyExists(property) && !hasComputedAlias {
-			return nil, fmt.Errorf("property '%s' does not exist", property)
+	values := make([]interface{}, 2)
+	property := ""
+	for i, node := range n.Args {
+		switch arg := node.(type) {
+		case *LiteralExpr:
+			values[i] = arg.Value
+		case *IdentifierExpr:
+			if ctx != nil && !ctx.propertyExists(arg.Name) && !ctx.hasComputedAlias(arg.Name) {
+				return nil, fmt.Errorf("property '%s' does not exist", arg.Name)
+			}
+			if i == 1 && entityMetadata != nil && entityMetadata.IsSingleEntityNavigationPath(arg.Name) {
+				return nil, fmt.Errorf("right-hand navigation argument is not supported")
+			}
+			values[i] = FilterPropertyOperand(arg.Name)
+			if i == 0 {
+				property = arg.Name
+			}
+		case *FunctionCallExpr:
+			inner, err := convertFunctionCallExprWithContext(arg, entityMetadata, ctx)
+			if err != nil {
+				return nil, err
+			}
+			values[i] = inner
+			if i == 0 {
+				property = inner.Property
+			}
+		default:
+			if i == 0 {
+				return nil, errFirstArgOfConcatMustBeLitPropFunc
+			}
+			return nil, errSecondArgOfConcatMustBeLitPropFunc
 		}
-		firstArg = nil // Property is stored in Property field
-	} else if funcCall, ok := n.Args[0].(*FunctionCallExpr); ok {
-		// First argument is a function call - convert it to FilterExpression
-		innerExpr, err := convertFunctionCallExprWithContext(funcCall, entityMetadata, ctx)
-		if err != nil {
-			return nil, err
-		}
-		property = innerExpr.Property
-		firstArg = innerExpr // Store the converted FilterExpression, not the AST node
-	} else {
-		return nil, errFirstArgOfConcatMustBeLitPropFunc
 	}
-
-	// Second argument can be literal, property, or function call
-	var secondArg interface{}
-	if lit, ok := n.Args[1].(*LiteralExpr); ok {
-		secondArg = lit.Value
-	} else if ident, ok := n.Args[1].(*IdentifierExpr); ok {
-		secondArg = ident.Name
-	} else if funcCall, ok := n.Args[1].(*FunctionCallExpr); ok {
-		// Convert function call to FilterExpression instead of storing AST node
-		innerExpr, err := convertFunctionCallExprWithContext(funcCall, entityMetadata, ctx)
-		if err != nil {
-			return nil, err
-		}
-		secondArg = innerExpr
-	} else {
-		return nil, errSecondArgOfConcatMustBeLitPropFunc
-	}
-
-	// Store both arguments in Value as a slice for special handling
-	var value interface{}
-	if firstArg != nil {
-		// First argument is a literal or function, store both arguments
-		value = []interface{}{firstArg, secondArg}
-	} else {
-		// First argument is a property (stored in Property field), store only second argument
-		value = secondArg
-	}
-
 	expr := acquireFilterExpression()
 	expr.Property = property
 	expr.Operator = OpConcat
-	expr.Value = value
+	expr.Value = values
 	return expr, nil
 }
 

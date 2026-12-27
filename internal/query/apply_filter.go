@@ -541,44 +541,14 @@ func buildCollectionCountExpression(dialect string, propertyName string, entityM
 
 // tryBuildRightSideFunctionComparison attempts to build a comparison when the right side is a function call.
 // Returns the SQL string, arguments, and a boolean indicating if the comparison was successfully built.
-func tryBuildRightSideFunctionComparison(db *gorm.DB, dialect string, leftColumn string, operator FilterOperator, rightValue interface{}, entityMetadata *metadata.EntityMetadata) (string, []interface{}, bool) {
-	// Check if right side is a FilterExpression (converted from FunctionCallExpr)
+func tryBuildRightSideFunctionComparison(db *gorm.DB, dialect, leftProperty, leftColumn string, operator FilterOperator, rightValue interface{}, entityMetadata *metadata.EntityMetadata) (string, []interface{}, bool) {
 	rightExpr, ok := rightValue.(*FilterExpression)
 	if !ok {
 		return "", nil, false
 	}
-
-	// Determine the column name for the right side expression
-	rightColumnName := ""
-	if rightExpr.Property != "" {
-		rightColumnName = getFilterColumnName(db, dialect, rightExpr.Property, entityMetadata)
-	}
-
-	rightSQL, rightArgs := buildFunctionSQL(dialect, rightExpr.Operator, rightColumnName, rightExpr.Value)
-	if rightSQL == "" {
-		return "", nil, false
-	}
-
-	// Build the comparison SQL based on the operator
-	var compSQL string
-	switch operator {
-	case OpEqual:
-		compSQL = fmt.Sprintf("%s = %s", leftColumn, rightSQL)
-	case OpNotEqual:
-		compSQL = fmt.Sprintf("%s != %s", leftColumn, rightSQL)
-	case OpGreaterThan:
-		compSQL = fmt.Sprintf("%s > %s", leftColumn, rightSQL)
-	case OpGreaterThanOrEqual:
-		compSQL = fmt.Sprintf("%s >= %s", leftColumn, rightSQL)
-	case OpLessThan:
-		compSQL = fmt.Sprintf("%s < %s", leftColumn, rightSQL)
-	case OpLessThanOrEqual:
-		compSQL = fmt.Sprintf("%s <= %s", leftColumn, rightSQL)
-	default:
-		return "", nil, false
-	}
-
-	return compSQL, rightArgs, true
+	right := buildScalarFunction(db, dialect, rightExpr, entityMetadata, "")
+	sql, args := compareFilterScalars(operator, scalarFilterOperand{sql: leftColumn, nullable: comparisonMayBeNull(entityMetadata, leftProperty)}, right)
+	return sql, args, true
 }
 
 // buildStandardComparison builds the SQL for a standard comparison operation.
@@ -1008,13 +978,16 @@ func buildComparisonConditionWithDB(db *gorm.DB, dialect string, filter *FilterE
 	}
 
 	// Try to build a comparison with a function on the right side (e.g., Name eq tolower('JOHN'))
-	if sql, args, ok := tryBuildRightSideFunctionComparison(db, dialect, columnName, filter.Operator, filter.Value, entityMetadata); ok {
+	if sql, args, ok := tryBuildRightSideFunctionComparison(db, dialect, filter.Property, columnName, filter.Operator, filter.Value, entityMetadata); ok {
 		return sql, args
 	}
 
 	// Build a comparison of the actual operand kind.
 	if filter.ValueType == FilterValueProperty {
 		return buildClientReferencedComparison(db, dialect, filter.Operator, filter.Property, columnName, filter.Value, entityMetadata), nil
+	}
+	if isLikeMatchFunction(string(filter.Operator)) && filter.Value == nil {
+		return "NULL = 1", nil
 	}
 	sql, args := buildClientLiteralComparison(dialect, filter.Operator, columnName, filter.Value, entityMetadata, comparisonMayBeNull(entityMetadata, filter.Property))
 
@@ -1378,48 +1351,18 @@ func buildLogicalConditionForLambda(dialect string, filter *FilterExpression, na
 
 // buildFunctionComparisonForLambda builds a function comparison for lambda predicates
 func buildFunctionComparisonForLambda(dialect string, filter *FilterExpression, navTargetMetadata *metadata.EntityMetadata, tableQualifier string) (string, []interface{}) {
-	funcExpr := filter.Left
-	var funcSQL string
-	var funcArgs []interface{}
-	if isArithmeticFilterOperator(funcExpr.Operator) {
-		funcSQL, funcArgs = buildComputeExpressionSQLWithArgs(dialect, funcExpr, navTargetMetadata)
-		if funcSQL == "" {
-			return "", nil
-		}
-	} else {
-		// Quote the column name for proper database compatibility
-		columnName := quoteIdent(dialect, GetColumnName(funcExpr.Property, navTargetMetadata))
-		if tableQualifier != "" {
-			columnName = quoteIdent(dialect, tableQualifier) + "." + columnName
-		}
-		funcSQL, funcArgs = buildFunctionSQL(dialect, funcExpr.Operator, columnName, funcExpr.Value)
-		if funcSQL == "" {
-			return "", nil
-		}
+	left := buildScalarFunction(nil, dialect, filter.Left, navTargetMetadata, tableQualifier)
+	if left.sql == "" {
+		return "1 = 0", nil
 	}
-
-	// contains()/startswith()/endswith() wrapping a nested function call as their
-	// first argument, e.g. any(n: contains(tolower(n/Name),'laptop')). See the
-	// matching branch in buildFunctionComparison for details.
-	switch filter.Operator {
-	case OpContains:
-		likeSQL, likeArgs := buildLikeComparison(dialect, funcSQL, filter.Value, true, true)
-		return likeSQL, append(funcArgs, likeArgs...)
-	case OpStartsWith:
-		likeSQL, likeArgs := buildLikeComparison(dialect, funcSQL, filter.Value, false, true)
-		return likeSQL, append(funcArgs, likeArgs...)
-	case OpEndsWith:
-		likeSQL, likeArgs := buildLikeComparison(dialect, funcSQL, filter.Value, true, false)
-		return likeSQL, append(funcArgs, likeArgs...)
+	if isLikeMatchFunction(string(filter.Operator)) {
+		if filter.Value == nil {
+			return "NULL = 1", nil
+		}
+		pred, args := buildLikeComparison(dialect, left.sql, filter.Value, filter.Operator != OpStartsWith, filter.Operator != OpEndsWith)
+		return pred, append(left.args, args...)
 	}
-
-	compSQL := buildComparisonSQL(filter.Operator, funcSQL)
-	if compSQL == "" {
-		return "", nil
-	}
-
-	allArgs := append(funcArgs, filter.Value)
-	return compSQL, allArgs
+	return compareFilterScalars(filter.Operator, left, scalarLiteral(filter.Value, left.boolean))
 }
 
 func isArithmeticFilterOperator(op FilterOperator) bool {
@@ -1434,93 +1377,31 @@ func isArithmeticFilterOperator(op FilterOperator) bool {
 // buildFunctionComparison builds a comparison with a function on the left side
 func buildFunctionComparison(db *gorm.DB, dialect string, filter *FilterExpression, entityMetadata *metadata.EntityMetadata) (string, []interface{}) {
 	funcExpr := filter.Left
-	var funcSQL string
-	var funcArgs []interface{}
-	if isArithmeticFilterOperator(funcExpr.Operator) {
-		funcSQL, funcArgs = buildComputeExpressionSQLWithArgs(dialect, funcExpr, entityMetadata)
-		if funcSQL == "" {
-			return "", nil
-		}
-	} else if funcExpr.Operator == OpCast && funcExpr.Property == "" {
-		castValue, ok := funcExpr.Value.(castLiteralValue)
-		if !ok {
-			return "", nil
-		}
-		funcSQL, funcArgs = buildCastLiteralSQL(dialect, castValue)
-		if funcSQL == "" {
-			return "", nil
-		}
-	} else {
-		columnName := getFilterColumnName(db, dialect, funcExpr.Property, entityMetadata)
-		funcSQL, funcArgs = buildFunctionSQL(dialect, funcExpr.Operator, columnName, funcExpr.Value)
-		if funcSQL == "" {
-			return "", nil
-		}
+	left := buildScalarFunction(db, dialect, funcExpr, entityMetadata, "")
+	if left.sql == "" {
+		return "1 = 0", nil
 	}
-
-	// contains()/startswith()/endswith() wrapping a nested function call as their
-	// first argument, e.g. contains(tolower(Name),'laptop'). funcSQL above is the
-	// SQL expression that evaluates that first argument (e.g. "LOWER(name)" or
-	// "CONCAT(name, ?)"); build the same ordinal (case-sensitive) LIKE comparison
-	// against it that buildStandardComparison builds for a bare property reference,
-	// preserving any bind arguments funcSQL itself required.
-	switch filter.Operator {
-	case OpContains:
-		likeSQL, likeArgs := buildLikeComparison(dialect, funcSQL, filter.Value, true, true)
-		return likeSQL, append(funcArgs, likeArgs...)
-	case OpStartsWith:
-		likeSQL, likeArgs := buildLikeComparison(dialect, funcSQL, filter.Value, false, true)
-		return likeSQL, append(funcArgs, likeArgs...)
-	case OpEndsWith:
-		likeSQL, likeArgs := buildLikeComparison(dialect, funcSQL, filter.Value, true, false)
-		return likeSQL, append(funcArgs, likeArgs...)
-	}
-
-	// Check if right side is a FilterExpression (converted from FunctionCallExpr)
-	if rightFuncExpr, ok := filter.Value.(*FilterExpression); ok {
-		rightColumnName := getFilterColumnName(db, dialect, rightFuncExpr.Property, entityMetadata)
-		rightFuncSQL, rightFuncArgs := buildFunctionSQL(dialect, rightFuncExpr.Operator, rightColumnName, rightFuncExpr.Value)
-		if rightFuncSQL == "" {
-			return "", nil
+	// A standalone pattern predicate can have a nested scalar function as its
+	// first argument. Preserve its genuine unknown result for null arguments.
+	if isLikeMatchFunction(string(filter.Operator)) {
+		if filter.Value == nil {
+			return "NULL = 1", nil
 		}
-
-		compSQL := buildTwoOperandComparisonSQL(filter.Operator, funcSQL, rightFuncSQL)
-		if compSQL == "" {
-			return "", nil
-		}
-
-		allArgs := append(funcArgs, rightFuncArgs...)
-		return compSQL, allArgs
+		pred, args := buildLikeComparison(dialect, left.sql, filter.Value, filter.Operator != OpStartsWith, filter.Operator != OpEndsWith)
+		return pred, append(left.args, args...)
 	}
-
+	if rightExpr, ok := filter.Value.(*FilterExpression); ok {
+		return compareFilterScalars(filter.Operator, left, buildScalarFunction(db, dialect, rightExpr, entityMetadata, ""))
+	}
 	if filter.ValueType == FilterValueProperty {
-		sql := buildReferencedComparison(db, dialect, filter.Operator, funcSQL, filter.Value, entityMetadata)
-		if sql == "1 = 0" {
-			return sql, nil
+		right, ok := resolveReferencedOperand(db, dialect, filter.Value, entityMetadata)
+		name, nameOK := filter.Value.(string)
+		if !ok || !nameOK {
+			return "1 = 0", nil
 		}
-		return sql, funcArgs
+		return compareFilterScalars(filter.Operator, left, scalarFilterOperand{sql: right, nullable: comparisonMayBeNull(entityMetadata, name)})
 	}
-
-	compSQL := buildComparisonSQL(filter.Operator, funcSQL)
-	if compSQL == "" {
-		return "", nil
-	}
-
-	// Convert boolean values to integers for isof() function comparisons
-	// This is needed because isof() returns 1/0 and PostgreSQL can't compare int with boolean
-	rightValue := filter.Value
-	if funcExpr.Operator == OpIsOf {
-		if boolVal, ok := rightValue.(bool); ok {
-			if boolVal {
-				rightValue = 1
-			} else {
-				rightValue = 0
-			}
-		}
-	}
-
-	allArgs := append(funcArgs, rightValue)
-	return compSQL, allArgs
+	return compareFilterScalars(filter.Operator, left, scalarLiteral(filter.Value, left.boolean))
 }
 
 func buildCastLiteralSQL(dialect string, castValue castLiteralValue) (string, []interface{}) {
@@ -1676,88 +1557,6 @@ func buildFunctionSQL(dialect string, op FilterOperator, columnName string, valu
 			return fmt.Sprintf("CHARINDEX(?, %s) - 1", columnName), []interface{}{value}
 		}
 		return fmt.Sprintf("INSTR(%s, ?) - 1", columnName), []interface{}{value}
-	case OpConcat:
-		// PostgreSQL uses || operator, SQLite supports both CONCAT() and ||
-		// For maximum compatibility, use || for PostgreSQL and CONCAT() for SQLite
-		if args, ok := value.([]interface{}); ok && len(args) == 2 {
-			firstArg := args[0]
-			secondArg := args[1]
-
-			var leftSQL string
-			var leftArgs []interface{}
-
-			// First argument can be a FilterExpression (nested function) or a literal
-			if filterExpr, ok := firstArg.(*FilterExpression); ok {
-				leftSQL, leftArgs = buildFunctionSQL(dialect, filterExpr.Operator, filterExpr.Property, filterExpr.Value)
-			} else {
-				leftSQL = "?"
-				leftArgs = []interface{}{firstArg}
-			}
-
-			var rightSQL string
-			var rightArgs []interface{}
-
-			// Second argument can be a FilterExpression (nested function), string (property), or literal
-			if filterExpr, ok := secondArg.(*FilterExpression); ok {
-				rightSQL, rightArgs = buildFunctionSQL(dialect, filterExpr.Operator, filterExpr.Property, filterExpr.Value)
-			} else if strVal, ok := secondArg.(string); ok {
-				// Note: This heuristic (starts with uppercase or contains underscore) may incorrectly
-				// treat some literal strings as column references. A proper fix would require passing
-				// entityMetadata to buildFunctionSQL and using propertyExists(), which is a larger refactor.
-				if len(strVal) > 0 && (strVal[0] >= 'A' && strVal[0] <= 'Z' || strings.Contains(strVal, "_")) {
-					// Quote the column name for PostgreSQL compatibility
-					rightSQL = quoteIdent(dialect, toSnakeCase(strVal))
-					rightArgs = nil
-				} else {
-					rightSQL = "?"
-					rightArgs = []interface{}{strVal}
-				}
-			} else {
-				rightSQL = "?"
-				rightArgs = []interface{}{secondArg}
-			}
-
-			allArgs := make([]interface{}, 0, len(leftArgs)+len(rightArgs))
-			allArgs = append(allArgs, leftArgs...)
-			allArgs = append(allArgs, rightArgs...)
-			if dialect == "postgres" {
-				return fmt.Sprintf("(%s || %s)", leftSQL, rightSQL), allArgs
-			}
-			return fmt.Sprintf("CONCAT(%s, %s)", leftSQL, rightSQL), allArgs
-		}
-
-		// Handle FilterExpression (converted from nested function call)
-		if filterExpr, ok := value.(*FilterExpression); ok {
-			rightColumnName := filterExpr.Property
-			rightSQL, rightArgs := buildFunctionSQL(dialect, filterExpr.Operator, rightColumnName, filterExpr.Value)
-			if rightSQL == "" {
-				if dialect == "postgres" {
-					return fmt.Sprintf("(%s || ?)", columnName), []interface{}{value}
-				}
-				return fmt.Sprintf("CONCAT(%s, ?)", columnName), []interface{}{value}
-			}
-			if dialect == "postgres" {
-				return fmt.Sprintf("(%s || %s)", columnName, rightSQL), rightArgs
-			}
-			return fmt.Sprintf("CONCAT(%s, %s)", columnName, rightSQL), rightArgs
-		}
-		if strVal, ok := value.(string); ok {
-			// Note: This heuristic (starts with uppercase or contains underscore) may incorrectly
-			// treat some literal strings as column references. A proper fix would require passing
-			// entityMetadata to buildFunctionSQL and using propertyExists(), which is a larger refactor.
-			if len(strVal) > 0 && (strVal[0] >= 'A' && strVal[0] <= 'Z' || strings.Contains(strVal, "_")) {
-				// Quote the column name for PostgreSQL compatibility
-				columnName2 := quoteIdent(dialect, toSnakeCase(strVal))
-				if dialect == "postgres" {
-					return fmt.Sprintf("(%s || %s)", columnName, columnName2), nil
-				}
-				return fmt.Sprintf("CONCAT(%s, %s)", columnName, columnName2), nil
-			}
-		}
-		if dialect == "postgres" {
-			return fmt.Sprintf("(%s || ?)", columnName), []interface{}{value}
-		}
-		return fmt.Sprintf("CONCAT(%s, ?)", columnName), []interface{}{value}
 	case OpHas:
 		return fmt.Sprintf("(%s & ?)", columnName), []interface{}{value}
 	case OpSubstring:
