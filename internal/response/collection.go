@@ -139,7 +139,7 @@ func writeODataCollectionWithNavigationResponse(w http.ResponseWriter, r *http.R
 	// the per-entity OrderedMap/map intermediate. Expanded navigation properties are
 	// handled inline. Requests that need per-item OrderedMap rewriting (Prefer:
 	// omit-values, $index) keep the slow path.
-	if fastSlice, ok := canFastWriteCollection(data, fullMetadata); ok && !HasPropertySelectOptions(r) && !hasOperationAdvertisements(r) {
+	if fastSlice, ok := canFastWriteCollection(data, fullMetadata); ok && !HasPropertySelectOptions(r) && !hasOperationAdvertisements(r) && !hasSelectedAnnotations(r) {
 		pref := preference.ParsePrefer(r)
 		if pref.OmitValues == nil && !shouldAddIndexAnnotations(r) {
 			var annotationFilter *string
@@ -175,6 +175,12 @@ func writeODataCollectionWithNavigationResponse(w http.ResponseWriter, r *http.R
 	if hasOperationAdvertisements(r) {
 		for _, item := range transformedData {
 			ApplyOperationAdvertisements(r, item)
+		}
+	}
+
+	if hasSelectedAnnotations(r) {
+		for _, item := range transformedData {
+			ApplySelectedAnnotations(r, item)
 		}
 	}
 

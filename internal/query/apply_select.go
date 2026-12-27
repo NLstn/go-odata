@@ -84,6 +84,10 @@ func splitSelectedPaths(selectedProperties []string, entityMetadata *metadata.En
 
 	for _, propName := range selectedProperties {
 		propName = strings.TrimSpace(propName)
+		if _, ok := ParseAnnotationSelectItem(propName); ok {
+			continue
+		}
+
 		if !strings.Contains(propName, "/") {
 			selectedPropMap[propName] = true
 			continue

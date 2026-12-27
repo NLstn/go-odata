@@ -31,7 +31,7 @@ func addNavigationLinks(data interface{}, metadata EntityMetadataProvider, expan
 		annotationFilter = pref.IncludeAnnotations
 	}
 
-	propertyOptions := (HasPropertySelectOptions(r) || hasOperationAdvertisements(r)) && fullMetadata != nil
+	propertyOptions := (HasPropertySelectOptions(r) || hasOperationAdvertisements(r) || hasSelectedAnnotations(r)) && fullMetadata != nil
 	for i := 0; i < dataValue.Len(); i++ {
 		entity := dataValue.Index(i)
 
@@ -124,7 +124,9 @@ func processMapEntity(entity reflect.Value, metadata EntityMetadataProvider, exp
 					continue
 				}
 				annotationKey := "@" + annotation.QualifiedTerm()
-				entityMap[annotationKey] = annotation.Value
+				if _, present := entityMap[annotationKey]; !present {
+					entityMap[annotationKey] = annotation.Value
+				}
 			}
 		}
 
@@ -142,7 +144,9 @@ func processMapEntity(entity reflect.Value, metadata EntityMetadataProvider, exp
 							continue
 						}
 						annotationKey := prop.JsonName + "@" + annotation.QualifiedTerm()
-						entityMap[annotationKey] = annotation.Value
+						if _, present := entityMap[annotationKey]; !present {
+							entityMap[annotationKey] = annotation.Value
+						}
 					}
 				}
 			}

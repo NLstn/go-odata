@@ -300,6 +300,15 @@ func (h *EntityHandler) parseQueryOptionsByNegotiatedVersion(r *http.Request, en
 		return nil, err
 	}
 
+	if len(query.SelectedAnnotations(queryOptions.Select)) > 0 {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead || response.IsAtomFormat(r) ||
+			strings.HasSuffix(r.URL.Path, "/$count") || strings.HasSuffix(r.URL.Path, "/$ref") ||
+			preference.ParsePrefer(r).TrackChangesRequested || queryOptions.DeltaToken != nil ||
+			len(queryOptions.Apply) > 0 || queryOptions.Compute != nil {
+			return nil, fmt.Errorf("annotation selection requires an ordinary JSON entity read")
+		}
+	}
+
 	if len(query.SelectedOperations(queryOptions.Select)) > 0 {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead || response.IsAtomFormat(r) ||
 			strings.HasSuffix(r.URL.Path, "/$count") || strings.HasSuffix(r.URL.Path, "/$ref") ||
@@ -692,7 +701,9 @@ func (h *EntityHandler) buildOrderedEntityResponseWithMetadata(result interface{
 							continue
 						}
 						annotationKey := keyStr + "@" + annotation.QualifiedTerm()
-						odataResponse.Set(annotationKey, annotation.Value)
+						if _, exists := mapResult[annotationKey]; !exists {
+							odataResponse.Set(annotationKey, annotation.Value)
+						}
 					}
 				}
 

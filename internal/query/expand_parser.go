@@ -313,6 +313,9 @@ func parseNestedExpandOptionsCoreWithConfig(expand *ExpandOption, optionsStr str
 			if err != nil {
 				return err
 			}
+			if len(SelectedAnnotations(selectProps)) > 0 {
+				return fmt.Errorf("annotation selections within expanded entities are not supported")
+			}
 			if len(SelectedOperations(selectProps)) > 0 {
 				return fmt.Errorf("operation selections within expanded entities are not supported")
 			}

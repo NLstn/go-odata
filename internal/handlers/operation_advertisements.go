@@ -20,6 +20,7 @@ func (h *EntityHandler) SetOperationDefinitions(actions map[string][]*actions.Ac
 
 func (h *EntityHandler) withReadProjectionOptions(r *http.Request, opts *query.QueryOptions) *http.Request {
 	r = response.WithPropertySelectOptions(r, opts, h.metadata)
+	r = response.WithSelectedAnnotations(r, opts.Select, h.metadata)
 	selectors := query.SelectedOperations(opts.Select)
 	if len(selectors) == 0 {
 		return r
