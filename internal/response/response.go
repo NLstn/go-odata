@@ -304,6 +304,11 @@ func ParseODataURLComponents(path string) (*ODataURLComponents, error) {
 
 		if len(pathParts) > 1 {
 			remainingParts := pathParts[1:]
+			for i, segment := range remainingParts {
+				if (segment == "$count" || segment == "$ref" || segment == "$value") && i != len(remainingParts)-1 {
+					return nil, fmt.Errorf("invalid URL: %s must be the final path segment", segment)
+				}
+			}
 			propertySegments := make([]string, 0, len(remainingParts))
 
 			firstSegment := remainingParts[0]

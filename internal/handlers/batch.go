@@ -691,6 +691,7 @@ func (h *BatchHandler) executeRequestInTransaction(req *batchRequest, tx *gorm.D
 						PropertySegments:   propertySegments[1:],
 						PropertyPath:       strings.Join(propertySegments[1:], "/"),
 						IsRef:              components.IsRef,
+						IsValue:            components.IsValue,
 						IsCount:            components.IsCount,
 					}
 					handlePropertyRequest(w, r, targetHandler, newComponents, intermediateKey)
@@ -699,6 +700,18 @@ func (h *BatchHandler) executeRequestInTransaction(req *batchRequest, tx *gorm.D
 			}
 		}
 
+		if len(propertySegments) > 1 && (handler.IsStructuralProperty(property) || handler.IsStreamProperty(property)) {
+			if writeErr := response.WriteError(w, r, http.StatusNotFound, "Property not found", "The requested property path does not identify a resource"); writeErr != nil {
+				h.logger.Error("Error writing error response", "error", writeErr)
+			}
+			return
+		}
+		if components.IsRef && (handler.IsStructuralProperty(property) || handler.IsStreamProperty(property) || handler.IsComplexTypeProperty(property)) {
+			if writeErr := response.WriteError(w, r, http.StatusNotFound, "Resource not found", "$ref requires an entity or a collection of entities"); writeErr != nil {
+				h.logger.Error("Error writing error response", "error", writeErr)
+			}
+			return
+		}
 		if handler.IsNavigationProperty(property) {
 			if components.IsValue {
 				handler.HandleNavigationMediaValue(w, r, key, property)
@@ -709,13 +722,6 @@ func (h *BatchHandler) executeRequestInTransaction(req *batchRequest, tx *gorm.D
 		}
 
 		if handler.IsStreamProperty(property) {
-			if components.IsRef {
-				if err := response.WriteError(w, r, http.StatusBadRequest, "Invalid request",
-					"$ref is not supported on stream properties"); err != nil {
-					h.logger.Error("Error writing error response", "error", err)
-				}
-				return
-			}
 			handler.HandleStreamProperty(w, r, key, property, components.IsValue)
 			return
 		}
@@ -807,7 +813,7 @@ func (h *BatchHandler) executeRequestInTransaction(req *batchRequest, tx *gorm.D
 				handler.HandleNavigationPropertyCount(w, r, keyString, components.NavigationProperty)
 				return
 			}
-			if !hasKey && components.NavigationProperty == "" {
+			if !hasKey && !isSingleton && components.NavigationProperty == "" {
 				handler.HandleCount(w, r)
 				return
 			}
