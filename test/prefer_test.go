@@ -610,8 +610,8 @@ func TestPostEntity_RespondAsyncHonorsRepresentationPreference(t *testing.T) {
 
 	monitorRec := waitForMonitorCompletion(t, service, location)
 
-	if monitorRec.Code != http.StatusCreated {
-		t.Fatalf("monitor returned %d, want %d", monitorRec.Code, http.StatusCreated)
+	if monitorRec.Code != http.StatusOK || monitorRec.Header().Get("AsyncResult") != "201" {
+		t.Fatalf("monitor returned %d / %q, want 200 / 201", monitorRec.Code, monitorRec.Header().Get("AsyncResult"))
 	}
 
 	if got := monitorRec.Header().Get("Preference-Applied"); got != "return=representation" {

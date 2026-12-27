@@ -29,12 +29,24 @@ var errAuthorizationDenied = errors.New("authorization denied")
 // the read and the mutation, even when both run inside a transaction.
 func (h *EntityHandler) prepareETagMutation(w http.ResponseWriter, r *http.Request, tx *gorm.DB, entity interface{}) (*gorm.DB, error) {
 	property := h.metadata.ETagProperty
+	ifMatch := strings.TrimSpace(r.Header.Get(HeaderIfMatch))
+	ifNoneMatch := strings.TrimSpace(r.Header.Get(HeaderIfNoneMatch))
+	// The caller has already fetched an existing resource. Wildcard
+	// preconditions test resource existence, not whether an ETag is exposed.
+	if ifNoneMatch == "*" {
+		return nil, h.writeETagConflict(w, r, http.StatusPreconditionFailed)
+	}
 	if property == nil {
+		// An existing resource without a validator satisfies If-Match: *,
+		// but cannot match a concrete validator.
+		if ifMatch != "" && ifMatch != "*" {
+			return nil, h.writeETagConflict(w, r, http.StatusPreconditionFailed)
+		}
 		return tx, nil
 	}
 
 	currentETag := etag.Generate(entity, h.metadata)
-	if !etag.Match(r.Header.Get(HeaderIfMatch), currentETag) || !etag.NoneMatch(r.Header.Get(HeaderIfNoneMatch), currentETag) {
+	if (ifMatch != "*" && !etag.Match(ifMatch, currentETag)) || !etag.NoneMatch(ifNoneMatch, currentETag) {
 		return nil, h.writeETagConflict(w, r, http.StatusPreconditionFailed)
 	}
 

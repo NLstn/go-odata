@@ -1601,9 +1601,12 @@ type (
 //
 // # Overloading
 //
-// Multiple actions with the same name but different parameter signatures can be registered
-// (action overloading). The framework selects the appropriate overload based on the
-// parameters provided in the request.
+// For interoperable OData actions, use at most one unbound action per name and
+// at most one bound action per name and binding type. OData selects action
+// overloads by the binding type, not by the parameters in the request body.
+// The legacy parameter-signature dispatch is retained for compatibility, but
+// registering multiple actions with the same binding type (or multiple
+// unbound actions with the same name) is a go-odata extension, not valid OData.
 //
 // See documentation/actions-and-functions.md for comprehensive examples and best practices.
 

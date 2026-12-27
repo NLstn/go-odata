@@ -28,6 +28,18 @@ Both can be:
 - **Unbound**: Standalone operations accessible at the service root
 - **Bound**: Operations tied to specific entities or entity sets
 
+### Interoperable action names
+
+OData 4.0, 4.01 and 4.02 permit only one unbound action per name in a schema
+and one action per name and binding type. Use distinct names for actions that
+differ only in request-body parameters. The library currently retains legacy
+parameter-signature dispatch for compatibility; such duplicate action
+definitions are not standard OData and can produce non-conforming metadata.
+
+The rules for function overloads are different: binding type and parameter
+names can distinguish function overloads, and compatible return types are
+required within an overload group.
+
 ## Type Definitions
 
 ### ActionDefinition

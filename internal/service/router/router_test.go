@@ -257,8 +257,8 @@ func TestRouter_AsyncMonitorGETFlow(t *testing.T) {
 	completeRec := httptest.NewRecorder()
 	router.ServeHTTP(completeRec, completeReq)
 
-	if completeRec.Code != http.StatusCreated {
-		t.Fatalf("expected final status code 201, got %d", completeRec.Code)
+	if completeRec.Code != http.StatusOK || completeRec.Header().Get("AsyncResult") != "201" {
+		t.Fatalf("expected monitor 200 / AsyncResult 201, got %d / %q", completeRec.Code, completeRec.Header().Get("AsyncResult"))
 	}
 	if got := completeRec.Header().Get("Preference-Applied"); got != "return=representation" {
 		t.Fatalf("expected Preference-Applied header from stored response, got %q", got)
