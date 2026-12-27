@@ -148,6 +148,13 @@ func main() {
 	if err := service.RegisterEntity(&entities.Product{}); err != nil {
 		log.Fatal("Failed to register Product entity:", err)
 	}
+	if err := service.RegisterEntityAnnotation("Products", "Org.OData.Core.V1.Description", "Product catalog fixture"); err != nil {
+		log.Fatal(err)
+	}
+	if err := service.RegisterEntityAnnotation("Products", "Org.OData.Core.V1.Description#Short", "Product fixture"); err != nil {
+		log.Fatal(err)
+	}
+
 	if err := service.RegisterPropertyAnnotation("Products", "Name", "Org.OData.Core.V1.LongDescription", "The customer-facing product name used in catalog listings and search results."); err != nil {
 		log.Fatal("Failed to register Product Name long description:", err)
 	}

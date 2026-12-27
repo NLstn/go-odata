@@ -141,12 +141,16 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 				if option == "expand" && !strings.Contains(strings.ToLower(value), "select") {
 					continue
 				}
-				if !strings.Contains(value, "(") && len(query.SelectedOperations(strings.Split(value, ","))) == 0 && (!strings.Contains(value, "/") || !strings.Contains(strings.ToLower(value), "/$count")) {
+				if !strings.Contains(value, "(") && len(query.SelectedOperations(strings.Split(value, ","))) == 0 && len(query.SelectedAnnotations(strings.Split(value, ","))) == 0 && (!strings.Contains(value, "/") || !strings.Contains(strings.ToLower(value), "/$count")) {
 					continue
 				}
 				options, err := h.parseQueryOptionsByNegotiatedVersion(r, targetMetadata, nil)
 				if err != nil {
 					h.writeRequestError(w, r, err, http.StatusBadRequest, ErrMsgInvalidQueryOptions)
+					return
+				}
+				if len(query.SelectedAnnotations(options.Select)) > 0 {
+					h.writeInvalidQueryError(w, r, fmt.Errorf("annotation selection on direct navigation is not supported"))
 					return
 				}
 				if len(query.SelectedOperations(options.Select)) > 0 {
@@ -367,6 +371,10 @@ func (h *EntityHandler) createNavParseQueryOptions(r *http.Request, targetMetada
 		if err != nil {
 			return nil, err
 		}
+		if len(query.SelectedAnnotations(queryOptions.Select)) > 0 {
+			return nil, fmt.Errorf("annotation selection on direct navigation is not supported")
+		}
+
 		if len(query.SelectedOperations(queryOptions.Select)) > 0 {
 			return nil, fmt.Errorf("operation selection on direct navigation is not supported")
 		}

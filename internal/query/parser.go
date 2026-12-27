@@ -675,6 +675,16 @@ func parseSelectOption(queryParams url.Values, entityMetadata *metadata.EntityMe
 				continue
 			}
 
+			if annotation, ok := ParseAnnotationSelectItem(propName); ok {
+				if annotation.Property != "" {
+					prop := entityMetadata.FindProperty(annotation.Property)
+					if prop == nil || prop.IsNavigationProp {
+						return fmt.Errorf("annotation selection requires a declared structural property")
+					}
+				}
+				continue
+			}
+
 			if _, ok := ParseOperationSelectItem(propName); ok {
 				continue
 			}
@@ -1637,6 +1647,14 @@ func resolveAliasesInString(s string, aliases map[string]string) (string, error)
 			if j == i+1 {
 				// @ not followed by a valid identifier
 				return "", fmt.Errorf("invalid parameter alias reference at position %d", i)
+			}
+
+			// A qualified instance annotation starts with the same @
+			// character, but its namespace/member separator is not an alias.
+			if j < len(s) && s[j] == '.' {
+				result.WriteString(s[i:j])
+				i = j
+				continue
 			}
 
 			aliasName := s[i+1 : j]
