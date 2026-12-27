@@ -343,13 +343,13 @@ func registerActions(service *odata.Service, db *gorm.DB) {
 			{Name: "percentage", Type: reflect.TypeOf(float64(0)), Required: true},
 		},
 		ReturnType: reflect.TypeOf(entities.Product{}),
-		Handler: func(w http.ResponseWriter, r *http.Request, ctx interface{}, params map[string]interface{}) error {
+		TransactionalHandler: func(w http.ResponseWriter, r *http.Request, ctx interface{}, params map[string]interface{}, tx *gorm.DB) error {
 			percentage := params["percentage"].(float64)
 			product := ctx.(*entities.Product)
 
 			// Apply discount
 			product.Price = product.Price * (1 - percentage/100)
-			if err := db.Save(product).Error; err != nil {
+			if err := tx.Save(product).Error; err != nil {
 				return err
 			}
 
@@ -549,7 +549,7 @@ func registerActions(service *odata.Service, db *gorm.DB) {
 		fmt.Printf("Failed to register MarkAllAsReviewed action: %v\n", err)
 	}
 
-	// Overloaded action: Process - with percentage parameter only
+	// Process applies a discount to every product.
 	if err := service.RegisterAction(odata.ActionDefinition{
 		Name:    "Process",
 		IsBound: false,
@@ -573,9 +573,9 @@ func registerActions(service *odata.Service, db *gorm.DB) {
 		fmt.Printf("Failed to register Process (one param) action: %v\n", err)
 	}
 
-	// Overloaded action: Process - with percentage and minPrice parameters
+	// ProcessAbovePrice is a distinct action rather than an invalid unbound overload.
 	if err := service.RegisterAction(odata.ActionDefinition{
-		Name:    "Process",
+		Name:    "ProcessAbovePrice",
 		IsBound: false,
 		Parameters: []odata.ParameterDefinition{
 			{Name: "percentage", Type: reflect.TypeOf(float64(0)), Required: true},
@@ -598,6 +598,6 @@ func registerActions(service *odata.Service, db *gorm.DB) {
 			return nil
 		},
 	}); err != nil {
-		fmt.Printf("Failed to register Process (two params) action: %v\n", err)
+		fmt.Printf("Failed to register ProcessAbovePrice action: %v\n", err)
 	}
 }

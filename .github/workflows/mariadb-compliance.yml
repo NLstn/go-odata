@@ -61,7 +61,7 @@ jobs:
         echo "Started complianceserver (pid $!)"
 
     - name: Run compliance suite
-      uses: NLstn/odata-compliance-suite@0134eccba2ea5378d7f36a29098e3a974cea68e4 # Collection read and delta contract regressions
+      uses: NLstn/odata-compliance-suite@693e2be0350558f328e50c66fa7c4e9bd2623cef # Collection read and delta contract regressions
       with:
         server: http://localhost:9090
         timeout: 60

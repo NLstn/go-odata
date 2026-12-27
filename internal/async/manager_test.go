@@ -105,8 +105,8 @@ func TestManagerLifecycle(t *testing.T) {
 	completeRec := httptest.NewRecorder()
 	mgr.ServeMonitor(completeRec, completeReq)
 
-	if completeRec.Code != http.StatusCreated {
-		t.Fatalf("expected completed status 201, got %d", completeRec.Code)
+	if completeRec.Code != http.StatusOK || completeRec.Header().Get("AsyncResult") != "201" {
+		t.Fatalf("expected completed monitor 200 with AsyncResult 201, got %d / %q", completeRec.Code, completeRec.Header().Get("AsyncResult"))
 	}
 	if got := completeRec.Header().Get("Content-Type"); got != "application/json" {
 		t.Fatalf("expected Content-Type to be propagated, got %q", got)
@@ -118,8 +118,8 @@ func TestManagerLifecycle(t *testing.T) {
 	headReq := httptest.NewRequest(http.MethodHead, job.MonitorURL(), nil)
 	headRec := httptest.NewRecorder()
 	mgr.ServeMonitor(headRec, headReq)
-	if headRec.Code != http.StatusCreated {
-		t.Fatalf("expected HEAD status to match final response, got %d", headRec.Code)
+	if headRec.Code != http.StatusOK || headRec.Header().Get("AsyncResult") != "201" {
+		t.Fatalf("expected HEAD monitor 200 with AsyncResult 201, got %d / %q", headRec.Code, headRec.Header().Get("AsyncResult"))
 	}
 	if headRec.Body.Len() != 0 {
 		t.Fatalf("expected no body for HEAD request, got %q", headRec.Body.String())
@@ -319,8 +319,8 @@ func TestManagerPersistenceAcrossInstances(t *testing.T) {
 	rec := httptest.NewRecorder()
 	mgr2.ServeMonitor(rec, req)
 
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("expected persisted monitor response 201, got %d", rec.Code)
+	if rec.Code != http.StatusOK || rec.Header().Get("AsyncResult") != "201" {
+		t.Fatalf("expected persisted monitor 200 with AsyncResult 201, got %d / %q", rec.Code, rec.Header().Get("AsyncResult"))
 	}
 	if got := rec.Header().Get("X-Async-Result"); got != "done" {
 		t.Fatalf("expected persisted header, got %q", got)

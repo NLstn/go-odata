@@ -1,12 +1,15 @@
 package async
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"log"
 	"math"
+	"mime"
 	"net/http"
 	"path"
 	"strconv"
@@ -15,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nlstn/go-odata/internal/auth"
+	"github.com/nlstn/go-odata/internal/version"
 	"gorm.io/gorm"
 )
 
@@ -541,10 +545,10 @@ func (m *Manager) ServeMonitor(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusAccepted)
 	case JobCompleted:
-		writeStoredResponse(w, snapshot.response, r.Method != http.MethodHead)
+		writeStoredResponse(w, r, snapshot.response)
 	case JobFailed:
 		if snapshot.response != nil {
-			writeStoredResponse(w, snapshot.response, r.Method != http.MethodHead)
+			writeStoredResponse(w, r, snapshot.response)
 			return
 		}
 		w.WriteHeader(http.StatusInternalServerError)
@@ -558,34 +562,83 @@ func (m *Manager) ServeMonitor(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func writeStoredResponse(w http.ResponseWriter, resp *StoredResponse, includeBody bool) {
+// A completed monitor response is 200; the original operation's status is
+// carried in AsyncResult or the embedded HTTP response (OData Protocol 11.6).
+func writeStoredResponse(w http.ResponseWriter, r *http.Request, resp *StoredResponse) {
 	if resp == nil {
-		w.Header().Set("AsyncResult", strconv.Itoa(http.StatusOK))
-		w.WriteHeader(http.StatusOK)
-		return
+		resp = &StoredResponse{StatusCode: http.StatusOK}
 	}
-	copyHeader(w.Header(), resp.Header)
-	w.Header().Set("Cache-Control", "no-store")
 	status := resp.StatusCode
 	if status == 0 {
 		status = http.StatusOK
 	}
-	if shouldIncludeAsyncResult(w.Header()) && w.Header().Get("AsyncResult") == "" {
-		w.Header().Set("AsyncResult", strconv.Itoa(status))
+	monitorVersion := version.GetVersion(r.Context()).String()
+	// A direct Manager caller may not have passed through the router.
+	if max := r.Header.Get("OData-MaxVersion"); max != "" {
+		monitorVersion = version.NegotiateVersion(max).String()
 	}
-	w.WriteHeader(status)
-	if includeBody && len(resp.Body) > 0 {
+	accept := strings.TrimSpace(r.Header.Get("Accept"))
+	embedded := monitorVersion == "4.0" && accept == ""
+	for _, part := range strings.Split(accept, ",") {
+		mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(part))
+		if err != nil || mediaType != "application/http" {
+			continue
+		}
+		if q, exists := params["q"]; exists {
+			if quality, err := strconv.ParseFloat(q, 64); err != nil || quality <= 0 {
+				continue
+			}
+		}
+		embedded = true
+		break
+	}
+
+	if embedded {
+		// Serialize the stored response, not the status monitor's headers.
+		// The body is already materialized, so use an exact Content-Length.
+		headers := resp.Header.Clone()
+		headers.Del("Content-Length")
+		headers.Del("Transfer-Encoding")
+		inner := &http.Response{
+			StatusCode:    status,
+			ProtoMajor:    1,
+			ProtoMinor:    1,
+			Header:        headers,
+			Body:          io.NopCloser(bytes.NewReader(resp.Body)),
+			ContentLength: int64(len(resp.Body)),
+		}
+		var payload bytes.Buffer
+		if err := inner.Write(&payload); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/http")
+		w.Header().Set("Content-Length", strconv.Itoa(payload.Len()))
+		if monitorVersion != "4.0" {
+			w.Header().Set("AsyncResult", strconv.Itoa(status))
+		}
+		w.WriteHeader(http.StatusOK)
+		if r.Method != http.MethodHead {
+			writeBytes(w, payload.Bytes())
+		}
+		return
+	}
+
+	copyHeader(w.Header(), resp.Header)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("AsyncResult", strconv.Itoa(status))
+	// The completed HTTP operation is represented by the result headers
+	// and body. The outer response negotiates its own OData version.
+	for key := range w.Header() {
+		if strings.EqualFold(key, "OData-Version") {
+			delete(w.Header(), key)
+		}
+	}
+	w.Header()["OData-Version"] = []string{monitorVersion}
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead && len(resp.Body) > 0 {
 		writeBytes(w, resp.Body)
 	}
-}
-
-func shouldIncludeAsyncResult(headers http.Header) bool {
-	version := strings.TrimSpace(headers.Get("OData-Version"))
-	if version == "" {
-		return true
-	}
-
-	return !strings.EqualFold(version, "4.0")
 }
 
 func copyHeader(dst, src http.Header) {
