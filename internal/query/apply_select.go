@@ -379,7 +379,11 @@ func ApplySelect(results interface{}, selectedProperties []string, entityMetadat
 							if expandOpt != nil {
 								nestedExpand = expandOpt.Expand
 							}
-							fieldVal = applySelectToExpandedEntity(fieldVal, nestedSelect, nestedExpand)
+							if target, err := entityMetadata.ResolveNavigationTarget(prop.Name); err == nil {
+								fieldVal = ProjectExpandedSelection(fieldVal, nestedSelect, nestedExpand, target, nil)
+							} else {
+								fieldVal = applySelectToExpandedEntity(fieldVal, nestedSelect, nestedExpand)
+							}
 						}
 					} else if prop.IsComplexType && !isSelected && hasComplexSelect {
 						nestedSelect := complexPropSelects[prop.JsonName]
@@ -492,7 +496,11 @@ func ApplySelectToEntity(entity interface{}, selectedProperties []string, entity
 						if expandOpt != nil {
 							nestedExpand = expandOpt.Expand
 						}
-						fieldVal = applySelectToExpandedEntity(fieldVal, nestedSelect, nestedExpand)
+						if target, err := entityMetadata.ResolveNavigationTarget(prop.Name); err == nil {
+							fieldVal = ProjectExpandedSelection(fieldVal, nestedSelect, nestedExpand, target, nil)
+						} else {
+							fieldVal = applySelectToExpandedEntity(fieldVal, nestedSelect, nestedExpand)
+						}
 					}
 				} else if prop.IsComplexType && !isSelected && hasComplexSelect {
 					nestedSelect := complexPropSelects[prop.JsonName]

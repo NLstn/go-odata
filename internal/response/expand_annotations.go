@@ -26,24 +26,7 @@ func ApplyExpandOptionToValue(value interface{}, expandOpt *query.ExpandOption, 
 	// NOTE: Only apply if Select has values - this is for nested $select in expand syntax like $expand=Products($select=ID)
 	// Top-level select with navigation paths (like $select=Product/Name) is handled differently
 	if len(expandOpt.Select) > 0 && targetMetadata != nil {
-		selectSet := make(map[string]bool)
-		for _, s := range expandOpt.Select {
-			selectSet[s] = true
-		}
-
-		// Include navigation properties from nested $expand so they are not stripped
-		// by the select filter before applyNestedExpandAnnotations can process them
-		for _, nestedExpand := range expandOpt.Expand {
-			selectSet[nestedExpand.NavigationProperty] = true
-		}
-
-		// Convert back to slice
-		deduped := make([]string, 0, len(selectSet))
-		for s := range selectSet {
-			deduped = append(deduped, s)
-		}
-
-		updatedValue = applySelectToExpandedValueWithMetadata(updatedValue, deduped, targetMetadata)
+		updatedValue = query.ProjectExpandedSelection(updatedValue, expandOpt.Select, expandOpt.Expand, targetMetadata, expandedWireValue)
 	}
 
 	// Apply nested $expand
@@ -410,109 +393,14 @@ func expandedCollectionCount(value interface{}) *int {
 	}
 }
 
-// applySelectToExpandedValueWithMetadata applies $select to the expanded value using metadata
-func applySelectToExpandedValueWithMetadata(value interface{}, selectedProperties []string, entityMetadata *metadata.EntityMetadata) interface{} {
-	if value == nil || len(selectedProperties) == 0 || entityMetadata == nil {
-		return value
-	}
-
-	// Build selected properties map
-	selectedPropMap := make(map[string]bool)
-	for _, propName := range selectedProperties {
-		selectedPropMap[propName] = true
-	}
-
-	keyPropMap := make(map[string]bool)
-	for _, keyProp := range entityMetadata.KeyProperties {
-		keyPropMap[keyProp.Name] = true
-		if keyProp.JsonName != "" {
-			keyPropMap[keyProp.JsonName] = true
+// expandedWireValue converts ordinary selected values to their existing
+// expanded JSON representation, including an empty structural string collection.
+func expandedWireValue(prop *metadata.PropertyMetadata, value interface{}) interface{} {
+	if prop != nil && prop.IsStringCollection {
+		if value == nil {
+			return []string{}
 		}
+		return StringCollectionJSONValue(reflect.ValueOf(value))
 	}
-
-	val := reflect.ValueOf(value)
-
-	if val.Kind() == reflect.Ptr {
-		if val.IsNil() {
-			return value
-		}
-		val = val.Elem()
-	}
-
-	// Handle collections
-	if val.Kind() == reflect.Slice || val.Kind() == reflect.Array {
-		resultSlice := make([]map[string]interface{}, val.Len())
-		for i := 0; i < val.Len(); i++ {
-			itemVal := val.Index(i)
-			resultSlice[i] = filterEntityFieldsWithMetadata(itemVal, selectedPropMap, keyPropMap, entityMetadata)
-		}
-		return resultSlice
-	}
-
-	// Handle single entity
-	return filterEntityFieldsWithMetadata(val, selectedPropMap, keyPropMap, entityMetadata)
-}
-
-// filterEntityFieldsWithMetadata creates a filtered map of entity fields based on selected properties
-func filterEntityFieldsWithMetadata(entityVal reflect.Value, selectedPropMap map[string]bool, keyPropMap map[string]bool, entityMetadata *metadata.EntityMetadata) map[string]interface{} {
-	if entityVal.Kind() == reflect.Ptr {
-		if entityVal.IsNil() {
-			return nil
-		}
-		entityVal = entityVal.Elem()
-	}
-
-	filteredEntity := make(map[string]interface{})
-
-	// Add OData metadata annotations (always included)
-	selectedPropMap["@odata.id"] = true
-	selectedPropMap["@odata.type"] = true
-	selectedPropMap["@odata.etag"] = true
-
-	if entityVal.Kind() == reflect.Struct {
-		for j := 0; j < entityVal.NumField(); j++ {
-			field := entityVal.Type().Field(j)
-
-			// Get the JsonName or use the field name
-			jsonName := field.Name
-			if jsonTag := field.Tag.Get("json"); jsonTag != "" {
-				// Extract the field name from json tag (format: "fieldname,options...")
-				parts := strings.Split(jsonTag, ",")
-				if parts[0] != "" {
-					jsonName = parts[0]
-				}
-			}
-
-			// Key properties and OData annotations are always included.
-			isSelected := selectedPropMap[field.Name] || selectedPropMap[jsonName]
-			isKey := keyPropMap[field.Name] || keyPropMap[jsonName]
-			if !isSelected && !isKey {
-				// Skip non-selected properties, but include OData annotations and potential key fields
-				if !strings.HasPrefix(jsonName, "@") {
-					continue
-				}
-			}
-
-			fieldValue := entityVal.Field(j)
-			if fieldValue.IsValid() && fieldValue.CanInterface() {
-				if prop := entityMetadata.FindProperty(field.Name); prop != nil && prop.IsStringCollection {
-					filteredEntity[jsonName] = StringCollectionJSONValue(fieldValue)
-				} else {
-					filteredEntity[jsonName] = EncodeEdmBinary(fieldValue.Interface())
-				}
-			}
-		}
-	} else if entityVal.Kind() == reflect.Map {
-		// If the value is already a map, just copy selected properties
-		entityMapVal := entityVal.Interface()
-		if entityMap, ok := entityMapVal.(map[string]interface{}); ok {
-			for key, val := range entityMap {
-				if selectedPropMap[key] || keyPropMap[key] || strings.HasPrefix(key, "@") {
-					filteredEntity[key] = EncodeEdmBinary(val)
-				}
-			}
-		}
-	}
-
-	return filteredEntity
+	return EncodeEdmBinary(value)
 }

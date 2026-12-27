@@ -261,7 +261,25 @@ func parseNestedExpandOptionsCoreWithConfig(expand *ExpandOption, optionsStr str
 
 		switch strings.ToLower(normalizedKey) {
 		case "$select":
-			selectProps, err := resolveSelectKeys(parseSelect(value), targetMetadata)
+			selectProps := parseSelect(value)
+			if caseInsensitive && targetMetadata != nil && (strings.Contains(value, "(") || strings.Contains(value, "/$count")) {
+				// A nested complex member selection can be represented as
+				// an equivalent flat path. Do not silently drop property-local
+				// transformations that the expansion writer cannot evaluate.
+				var nestedOptions QueryOptions
+				if config == nil {
+					config = &ParserConfig{}
+				}
+				var selectedExpands []ExpandOption
+				selectProps, selectedExpands, err = parseSelectWithNestedOptions(value, targetMetadata, config, caseInsensitive, &nestedOptions)
+				if err != nil {
+					return err
+				}
+				if len(selectedExpands) > 0 || len(nestedOptions.SelectCollections) > 0 || len(nestedOptions.SelectComplex) > 0 {
+					return fmt.Errorf("property-local transformations within expanded selections are not supported")
+				}
+			}
+			selectProps, err := resolveSelectKeys(selectProps, targetMetadata)
 			if err != nil {
 				return err
 			}
