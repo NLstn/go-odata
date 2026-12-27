@@ -273,7 +273,7 @@ type FilterExpression struct {
 	Property        string
 	Operator        FilterOperator
 	Value           interface{}
-	ValueType       string // Type hint for the value (e.g. "duration"); empty for untyped values
+	ValueType       string // Type hint (e.g. "duration" or FilterValueProperty); an untyped string value is a literal
 	Left            *FilterExpression
 	Right           *FilterExpression
 	Logical         LogicalOperator
@@ -281,6 +281,10 @@ type FilterExpression struct {
 	maxInClauseSize int                   // Maximum allowed size for IN clauses (internal use only)
 	sourcePolicy    *compiledSourcePolicy // Server-side authorization predicate; never set by the request parser.
 }
+
+// FilterValueProperty identifies a right-hand property reference rather than a
+// literal string. Parsed query expressions preserve this distinction.
+const FilterValueProperty = "property"
 
 // FilterOperator represents filter comparison operators
 type FilterOperator string

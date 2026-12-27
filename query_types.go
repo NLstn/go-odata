@@ -68,6 +68,11 @@ type CollectionSelectSearch = query.CollectionSelectSearch
 // FilterExpression re-exports the parsed $filter expression type for external consumers.
 type FilterExpression = query.FilterExpression
 
+// FilterValueProperty marks FilterExpression.Value as the name of a
+// right-hand property rather than a literal. This is set for parsed
+// property-to-property comparisons.
+const FilterValueProperty = query.FilterValueProperty
+
 // OrderByItem re-exports the parsed $orderby item type for external consumers.
 type OrderByItem = query.OrderByItem
 

@@ -584,39 +584,13 @@ func tryBuildRightSideFunctionComparison(db *gorm.DB, dialect string, leftColumn
 // buildStandardComparison builds the SQL for a standard comparison operation.
 // This handles all comparison operators like =, !=, >, <, IN, LIKE, etc.
 // Note: IN clause size validation is enforced during AST parsing, not here.
-func buildStandardComparison(dialect string, operator FilterOperator, columnName string, value interface{}, entityMetadata *metadata.EntityMetadata, db ...*gorm.DB) (string, []interface{}) {
+func buildStandardComparison(dialect string, operator FilterOperator, columnName string, value interface{}, entityMetadata *metadata.EntityMetadata) (string, []interface{}) {
 	if (dialect == "sqlserver" || dialect == "mssql") && isNonFiniteNumber(value) {
 		// SQL Server's float type cannot represent or bind NaN/±Infinity, and its
 		// columns therefore only ever hold finite values. Fold the comparison to
 		// its IEEE 754 truth value for a finite, non-NULL column rather than
 		// binding an unsupported parameter (which the driver rejects).
 		return foldNonFiniteComparison(operator, columnName, value)
-	}
-
-	// Check if this is a property-to-property comparison
-	// (e.g., "Price gt Cost" should generate "price > cost", not "price > 'Cost'")
-	if valueStr, ok := value.(string); ok && propertyExists(valueStr, entityMetadata) {
-		var queryDB *gorm.DB
-		if len(db) > 0 {
-			queryDB = db[0]
-		}
-		rightColumnName := getFilterColumnName(queryDB, dialect, valueStr, entityMetadata)
-
-		switch operator {
-		case OpEqual:
-			return fmt.Sprintf("%s = %s", columnName, rightColumnName), []interface{}{}
-		case OpNotEqual:
-			return fmt.Sprintf("%s != %s", columnName, rightColumnName), []interface{}{}
-		case OpGreaterThan:
-			return fmt.Sprintf("%s > %s", columnName, rightColumnName), []interface{}{}
-		case OpGreaterThanOrEqual:
-			return fmt.Sprintf("%s >= %s", columnName, rightColumnName), []interface{}{}
-		case OpLessThan:
-			return fmt.Sprintf("%s < %s", columnName, rightColumnName), []interface{}{}
-		case OpLessThanOrEqual:
-			return fmt.Sprintf("%s <= %s", columnName, rightColumnName), []interface{}{}
-		}
-
 	}
 
 	switch operator {
@@ -711,6 +685,38 @@ func buildStandardComparison(dialect string, operator FilterOperator, columnName
 	default:
 		return "", nil
 	}
+}
+
+// buildReferencedComparison uses only an explicitly marked scalar property
+// operand; no literal text is ever consulted as a column name.
+func buildReferencedComparison(db *gorm.DB, dialect string, op FilterOperator, left string, value interface{}, meta *metadata.EntityMetadata) (string, []interface{}) {
+	name, ok := value.(string)
+	if !ok || name == "" || meta == nil || meta.IsSingleEntityNavigationPath(name) {
+		return "1 = 0", nil
+	}
+	prop, _, err := meta.ResolvePropertyPath(name)
+	if err == nil && prop != nil {
+		if prop.IsNavigationProp || prop.IsComplexType || prop.IsStringCollection || prop.IsStream || prop.ColumnName == "" {
+			return "1 = 0", nil
+		}
+	} else if db != nil {
+		// Registered computed/aggregate aliases may be resolved without a
+		// physical source column.
+		if _, ok := getAliasExprFromDB(db, name); !ok {
+			return "1 = 0", nil
+		}
+	} else {
+		return "1 = 0", nil
+	}
+	right := resolveColumnName(db, dialect, name, meta)
+	if right == "" {
+		return "1 = 0", nil
+	}
+	sql := buildTwoOperandComparisonSQL(op, left, right)
+	if sql == "" {
+		return "1 = 0", nil
+	}
+	return sql, nil
 }
 
 func isNonFiniteNumber(value interface{}) bool {
@@ -914,7 +920,14 @@ func buildComparisonConditionWithDB(db *gorm.DB, dialect string, filter *FilterE
 
 	if filter.Property != "" && entityMetadata != nil {
 		if countExpr, countArgs, ok := buildCollectionCountExpression(dialect, filter.Property, entityMetadata); ok {
-			sql, args := buildStandardComparison(dialect, filter.Operator, countExpr, filter.Value, entityMetadata, db)
+			if filter.ValueType == FilterValueProperty {
+				sql, args := buildReferencedComparison(db, dialect, filter.Operator, countExpr, filter.Value, entityMetadata)
+				if sql == "1 = 0" {
+					return sql, args
+				}
+				return sql, append(countArgs, args...)
+			}
+			sql, args := buildStandardComparison(dialect, filter.Operator, countExpr, filter.Value, entityMetadata)
 			return sql, append(countArgs, args...)
 		}
 	}
@@ -975,8 +988,11 @@ func buildComparisonConditionWithDB(db *gorm.DB, dialect string, filter *FilterE
 		return sql, args
 	}
 
-	// Build a standard comparison
-	sql, args := buildStandardComparison(dialect, filter.Operator, columnName, filter.Value, entityMetadata, db)
+	// Build a comparison of the actual operand kind.
+	if filter.ValueType == FilterValueProperty {
+		return buildReferencedComparison(db, dialect, filter.Operator, columnName, filter.Value, entityMetadata)
+	}
+	sql, args := buildStandardComparison(dialect, filter.Operator, columnName, filter.Value, entityMetadata)
 
 	return sql, args
 }
@@ -1453,15 +1469,12 @@ func buildFunctionComparison(db *gorm.DB, dialect string, filter *FilterExpressi
 		return compSQL, allArgs
 	}
 
-	// Check if the right side is a property name (for property-to-property comparison like "Price add 0.01 gt Price")
-	if rightPropertyName, ok := filter.Value.(string); ok && propertyExists(rightPropertyName, entityMetadata) {
-		// This is a property-to-property comparison
-		rightColumnName := getFilterColumnName(db, dialect, rightPropertyName, entityMetadata)
-		compSQL := buildTwoOperandComparisonSQL(filter.Operator, funcSQL, rightColumnName)
-		if compSQL == "" {
-			return "", nil
+	if filter.ValueType == FilterValueProperty {
+		sql, args := buildReferencedComparison(db, dialect, filter.Operator, funcSQL, filter.Value, entityMetadata)
+		if sql == "1 = 0" {
+			return sql, args
 		}
-		return compSQL, funcArgs
+		return sql, append(funcArgs, args...)
 	}
 
 	compSQL := buildComparisonSQL(filter.Operator, funcSQL)

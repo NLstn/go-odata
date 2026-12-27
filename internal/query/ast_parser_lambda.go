@@ -1,6 +1,7 @@
 package query
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/nlstn/go-odata/internal/metadata"
@@ -110,7 +111,21 @@ func convertLambdaPredicateWithRangeVariable(predicate ASTNode, rangeVariable st
 	// Convert the modified AST to FilterExpression
 	// Note: We pass nil for entityMetadata here because the properties in the predicate
 	// refer to the collection element type, not the parent entity
-	return ASTToFilterExpression(predicateWithReplacedVars, nil)
+	expr, err := ASTToFilterExpression(predicateWithReplacedVars, nil)
+	if err != nil {
+		return nil, err
+	}
+	if containsPropertyValue(expr) {
+		return nil, fmt.Errorf("property-to-property comparisons in lambda predicates are not supported")
+	}
+	return expr, nil
+}
+
+func containsPropertyValue(expr *FilterExpression) bool {
+	if expr == nil {
+		return false
+	}
+	return expr.ValueType == FilterValueProperty || containsPropertyValue(expr.Left) || containsPropertyValue(expr.Right)
 }
 
 // replaceRangeVariableInAST replaces range variable references in the AST

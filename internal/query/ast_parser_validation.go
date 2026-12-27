@@ -180,6 +180,19 @@ func convertUnaryExprWithContext(n *UnaryExpr, ctx *conversionContext) (*FilterE
 
 // convertComparisonExprWithContext converts a comparison expression to a filter expression
 func convertComparisonExprWithContext(n *ComparisonExpr, ctx *conversionContext) (*FilterExpression, error) {
+	// Parentheses do not change whether the right operand is a literal or
+	// an identifier. Keep the original AST owned by the caller intact.
+	if _, ok := n.Right.(*GroupExpr); ok {
+		comparison := *n
+		for {
+			group, ok := comparison.Right.(*GroupExpr)
+			if !ok {
+				break
+			}
+			comparison.Right = group.Expr
+		}
+		n = &comparison
+	}
 	var entityMetadata *metadata.EntityMetadata
 	if ctx != nil {
 		entityMetadata = ctx.entityMetadata
@@ -211,9 +224,7 @@ func convertComparisonExprWithContext(n *ComparisonExpr, ctx *conversionContext)
 		// We'll use a special marker in the property name to indicate this is a function comparison
 		filterExpr.Property = fmt.Sprintf("_func_%s_%s_%s", funcExpr.Operator, funcExpr.Property, n.Operator)
 		filterExpr.Operator = FilterOperator(n.Operator)
-		if lit, ok := n.Right.(*LiteralExpr); ok {
-			filterExpr.ValueType = lit.Type
-		}
+		filterExpr.ValueType = comparisonOperandType(n.Right)
 
 		// Store the original function info in Left for SQL generation
 		filterExpr.Left = funcExpr
@@ -239,9 +250,7 @@ func convertComparisonExprWithContext(n *ComparisonExpr, ctx *conversionContext)
 		expr.Property = arithExpr.Property
 		expr.Operator = FilterOperator(n.Operator)
 		expr.Value = value
-		if lit, ok := n.Right.(*LiteralExpr); ok {
-			expr.ValueType = lit.Type
-		}
+		expr.ValueType = comparisonOperandType(n.Right)
 		expr.Left = arithExpr
 		return expr, nil
 	}
@@ -340,11 +349,11 @@ func convertComparisonExprWithContext(n *ComparisonExpr, ctx *conversionContext)
 	// Check for Int64 overflow
 	// Per OData v4 spec, numeric literals that overflow the target integer type should be rejected
 	if entityMetadata != nil {
-		var literalType string
-		if lit, ok := n.Right.(*LiteralExpr); ok {
-			literalType = lit.Type
-		}
-		if err := validateValueAgainstPropertyType(property, value, literalType, entityMetadata); err != nil {
+		if ident, ok := n.Right.(*IdentifierExpr); ok {
+			if err := validatePropertyComparison(property, ident.Name, entityMetadata); err != nil {
+				return nil, err
+			}
+		} else if err := validateValueAgainstPropertyType(property, value, comparisonOperandType(n.Right), entityMetadata); err != nil {
 			return nil, err
 		}
 	}
@@ -355,9 +364,7 @@ func convertComparisonExprWithContext(n *ComparisonExpr, ctx *conversionContext)
 	expr.Value = value
 	// Preserve the OData type of the right-hand literal so that apply_filter can
 	// generate semantically-correct SQL (e.g. numeric seconds comparison for durations).
-	if lit, ok := n.Right.(*LiteralExpr); ok {
-		expr.ValueType = lit.Type
-	}
+	expr.ValueType = comparisonOperandType(n.Right)
 	return expr, nil
 }
 
@@ -415,7 +422,7 @@ var dateTimeLiteralCompatibleEdmTypes = map[string]map[metadata.PrimitiveType]bo
 
 // validateValueAgainstPropertyType validates that a filter value is appropriate for the target property type.
 // Returns an error if the value would overflow or is incompatible with the property type.
-// Note: If the value is a property name (for property-to-property comparisons), validation is skipped.
+// Property references have a separate type-compatibility check.
 func validateValueAgainstPropertyType(property string, value interface{}, literalType string, entityMetadata *metadata.EntityMetadata) error {
 	// Get property metadata
 	prop := entityMetadata.FindProperty(property)
@@ -472,13 +479,6 @@ func validateValueAgainstPropertyType(property string, value interface{}, litera
 			return nil
 		}
 	} else if strVal, isString := value.(string); isString {
-		// Check if this string is actually a property name (for property-to-property comparisons)
-		// If so, skip type validation since both are properties
-		if entityMetadata.FindProperty(strVal) != nil {
-			// String is a property name - this is a property-to-property comparison
-			// Skip validation since both sides are properties
-			return nil
-		}
 
 		// Validate string value against string property
 		switch prop.EdmType {
@@ -622,13 +622,74 @@ func extractPropertyFromArithmeticExprWithContext(binExpr *BinaryExpr, ctx *conv
 	return "arithmetic_expr", nil
 }
 
+func comparisonOperandType(node ASTNode) string {
+	switch operand := node.(type) {
+	case *LiteralExpr:
+		return operand.Type
+	case *IdentifierExpr:
+		return FilterValueProperty
+	default:
+		return ""
+	}
+}
+
+func numericComparisonType(t metadata.PrimitiveType) bool {
+	switch t {
+	case metadata.PrimitiveTypeByte, metadata.PrimitiveTypeSByte, metadata.PrimitiveTypeInt16, metadata.PrimitiveTypeInt32, metadata.PrimitiveTypeInt64, metadata.PrimitiveTypeSingle, metadata.PrimitiveTypeDouble, metadata.PrimitiveTypeDecimal:
+		return true
+	default:
+		return false
+	}
+}
+
+func validatePropertyComparison(left, right string, meta *metadata.EntityMetadata) error {
+	l, _, err := meta.ResolvePropertyPath(left)
+	if err != nil && meta.IsSingleEntityNavigationPath(left) {
+		_, _, l, _, err = resolveNavigationPropertyPath(left, meta)
+	}
+	r, _, rightErr := meta.ResolvePropertyPath(right)
+	// Computed aliases and collection-count expressions have no source
+	// property metadata. Their existing result-expression validation applies.
+	if err != nil || rightErr != nil || l == nil || r == nil {
+		return nil
+	}
+	lt, lok := l.EffectivePrimitiveType()
+	rt, rok := r.EffectivePrimitiveType()
+	if l.IsEnum || r.IsEnum {
+		if !l.IsEnum || !r.IsEnum || l.EnumTypeName != r.EnumTypeName {
+			return fmt.Errorf("incompatible property comparison: %q and %q", left, right)
+		}
+		return nil
+	}
+	if lok && rok && lt != rt && (!numericComparisonType(lt) || !numericComparisonType(rt)) {
+		return fmt.Errorf("type mismatch: cannot compare properties %q (%s) and %q (%s)", left, lt, right, rt)
+	}
+	return nil
+}
+
 // extractValueFromComparisonWithContext extracts value from the right side of a comparison with context
 func extractValueFromComparisonWithContext(node ASTNode, entityMetadata *metadata.EntityMetadata, ctx *conversionContext) (interface{}, error) {
 	if lit, ok := node.(*LiteralExpr); ok {
 		return lit.Value, nil
 	}
 	if ident, ok := node.(*IdentifierExpr); ok {
-		// Allow identifiers as values (for property-to-property comparisons)
+		if ctx != nil && ctx.hasComputedAlias(ident.Name) {
+			return ident.Name, nil
+		}
+		if entityMetadata != nil {
+			// A right-hand path through another entity requires its own
+			// authorized join. Do not silently interpret or fetch it.
+			if entityMetadata.IsSingleEntityNavigationPath(ident.Name) {
+				return nil, fmt.Errorf("right-hand navigation property paths are not supported")
+			}
+			prop, _, err := entityMetadata.ResolvePropertyPath(ident.Name)
+			if err != nil || prop == nil {
+				return nil, fmt.Errorf("property '%s' does not exist", ident.Name)
+			}
+			if prop.IsNavigationProp || prop.IsComplexType || prop.IsStringCollection || prop.IsStream || prop.ColumnName == "" {
+				return nil, fmt.Errorf("right-hand property '%s' is not a scalar structural property", ident.Name)
+			}
+		}
 		return ident.Name, nil
 	}
 	// Support function calls on the right side (e.g., tolower(Name) eq tolower(Name))

@@ -84,7 +84,7 @@ func sourcePredicate(dialect string, f *FilterExpression, meta *metadata.EntityM
 		}
 		return "(" + left + ")" + op + "(" + right + ")", slices.Concat(lhs, rhs), nil
 	}
-	if f.Left != nil || f.Right != nil || f.ValueType == "duration" {
+	if f.Left != nil || f.Right != nil || f.ValueType == "duration" || f.ValueType == FilterValueProperty {
 		return "", nil, fmt.Errorf("unsupported authorization source expression")
 	}
 	if f.Property == "" && f.Operator == "" {

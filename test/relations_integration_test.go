@@ -267,7 +267,7 @@ func TestIntegrationExpandReverseNavigation(t *testing.T) {
 func TestIntegrationExpandWithFilter(t *testing.T) {
 	service := setupIntegrationTest(t)
 
-	req := httptest.NewRequest(http.MethodGet, "/Departments?$filter=Name%20eq%20Engineering&$expand=Employees", nil)
+	req := httptest.NewRequest(http.MethodGet, "/Departments?$filter=Name%20eq%20%27Engineering%27&$expand=Employees", nil)
 	w := httptest.NewRecorder()
 
 	service.ServeHTTP(w, req)

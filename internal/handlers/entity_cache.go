@@ -258,7 +258,8 @@ func (h *EntityHandler) filterSupported(expr *query.FilterExpression) bool {
 		return true
 	}
 
-	if expr.HasCompiledSourcePolicy() {
+	if expr.HasCompiledSourcePolicy() || expr.ValueType == query.FilterValueProperty {
+		// Property operands are evaluated by SQL, not the literal-only cache.
 		return false
 	}
 
