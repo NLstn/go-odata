@@ -32,13 +32,15 @@ type QueryOptions struct {
 // CollectionSelectOption describes a property-local projection of a declared
 // structural collection. Its pagination never affects the parent entity set.
 type CollectionSelectOption struct {
-	Property string
-	Top      *int
-	Skip     *int
-	Count    bool
-	OrderBy  *OrderByItem
-	Filter   *CollectionSelectFilter
-	Search   *CollectionSelectSearch
+	Property     string
+	Top          *int
+	Skip         *int
+	Count        bool
+	CountOnly    bool // a selected /$count path
+	IncludeValue bool // a separate plain selection or wildcard also requests the collection
+	OrderBy      *OrderByItem
+	Filter       *CollectionSelectFilter
+	Search       *CollectionSelectSearch
 }
 
 // ParserConfig contains configuration options for query parsing
@@ -670,18 +672,65 @@ func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.Ent
 	selectedProps := make([]string, 0, len(parts))
 	selectedExpands := make([]ExpandOption, 0)
 	optionPaths := make(map[string]bool)
+	var countPaths map[string]bool
 
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		if !strings.Contains(part, "(") {
+		openIdx := strings.IndexByte(part, '(')
+		path := part
+		if openIdx >= 0 {
+			path = strings.TrimSpace(part[:openIdx])
+		}
+		if name, ok := selectedCollectionCountPath(path); ok {
+			if entityMetadata == nil || !caseInsensitive {
+				return nil, nil, fmt.Errorf("count-only selection requires a declared collection")
+			}
+			prop := entityMetadata.FindProperty(name)
+			if prop == nil || !prop.IsStringCollection {
+				return nil, nil, fmt.Errorf("count-only selection requires a supported structural collection: %q", name)
+			}
+			hasOptions := openIdx >= 0
+			if optionPaths[prop.JsonName] {
+				// A repeated bare count path is the same select item.
+				if priorOptions, found := countPaths[prop.JsonName]; found {
+					if !priorOptions && !hasOptions {
+						continue
+					}
+					if !priorOptions || !hasOptions {
+						return nil, nil, fmt.Errorf("multiple count projections for property %q are not supported", name)
+					}
+				} else if !hasOptions {
+					return nil, nil, fmt.Errorf("combining a count-only path and nested value options for %q is not yet supported", name)
+				}
+				return nil, nil, fmt.Errorf("select options for property %q must not appear more than once", name)
+			}
+			collection := CollectionSelectOption{Property: prop.JsonName, Count: true, CountOnly: true}
+			if hasOptions {
+				if !strings.HasSuffix(part, ")") {
+					return nil, nil, fmt.Errorf("invalid count-only select item %q", part)
+				}
+				collection, err = parseCollectionSelectItem(part[openIdx+1:len(part)-1], prop.JsonName, config.MaxInClauseSize, true)
+				if err != nil {
+					return nil, nil, err
+				}
+			}
+			optionPaths[prop.JsonName] = true
+			if countPaths == nil {
+				countPaths = make(map[string]bool)
+			}
+			countPaths[prop.JsonName] = hasOptions
+			options.SelectCollections = append(options.SelectCollections, collection)
+			selectedProps = append(selectedProps, prop.JsonName)
+			continue
+		}
+		if openIdx < 0 {
 			selectedProps = append(selectedProps, part)
 			continue
 		}
 
-		openIdx := strings.IndexByte(part, '(')
 		if openIdx <= 0 || !strings.HasSuffix(part, ")") {
 			return nil, nil, fmt.Errorf("invalid nested select item %q", part)
 		}
@@ -694,10 +743,13 @@ func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.Ent
 		if entityMetadata != nil {
 			if prop := entityMetadata.FindProperty(navPropName); prop != nil && prop.IsStringCollection && caseInsensitive {
 				if optionPaths[prop.JsonName] {
+					if countOptions, found := countPaths[prop.JsonName]; found && !countOptions {
+						return nil, nil, fmt.Errorf("combining a count-only path and nested value options for %q is not yet supported", navPropName)
+					}
 					return nil, nil, fmt.Errorf("select options for property %q must not appear more than once", navPropName)
 				}
 				optionPaths[prop.JsonName] = true
-				collection, err := parseCollectionSelectItem(part[openIdx+1:len(part)-1], prop.JsonName, config.MaxInClauseSize)
+				collection, err := parseCollectionSelectItem(part[openIdx+1:len(part)-1], prop.JsonName, config.MaxInClauseSize, false)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -728,6 +780,50 @@ func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.Ent
 		}
 		selectedProps = append(selectedProps, navPropName)
 		selectedExpands = append(selectedExpands, expand)
+	}
+
+	if len(countPaths) > 0 {
+		// Only inspect ordinary select items for a union when a request
+		// actually contains a count path; the common flat projection
+		// avoids additional metadata lookups and map allocations.
+		plainSelections := make(map[string]bool)
+		for _, part := range parts {
+			name := strings.TrimSpace(part)
+			if name == "*" {
+				plainSelections["*"] = true
+				continue
+			}
+			if strings.Contains(name, "(") {
+				continue
+			}
+			if prop := entityMetadata.FindProperty(name); prop != nil && prop.IsStringCollection {
+				plainSelections[prop.JsonName] = true
+			}
+		}
+		for i := range options.SelectCollections {
+			option := &options.SelectCollections[i]
+			if option.CountOnly {
+				option.IncludeValue = plainSelections[option.Property] || plainSelections["*"]
+			}
+		}
+		// Keep the underlying property selected for the database and authorized
+		// response projection. A second plain selection is a union, not a
+		// second physical column or a duplicate context-list entry.
+		deduped := make([]string, 0, len(selectedProps))
+		seenCounts := make(map[string]bool)
+		for _, name := range selectedProps {
+			if prop := entityMetadata.FindProperty(name); prop != nil {
+				if _, isCount := countPaths[prop.JsonName]; isCount {
+					if seenCounts[prop.JsonName] {
+						continue
+					}
+					seenCounts[prop.JsonName] = true
+					name = prop.JsonName
+				}
+			}
+			deduped = append(deduped, name)
+		}
+		selectedProps = deduped
 	}
 
 	selectedProps, err = resolveSelectKeys(selectedProps, entityMetadata)

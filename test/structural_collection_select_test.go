@@ -141,6 +141,23 @@ func TestStructuralCollectionSelectRespectsReadHooksAndDoesNotMutateSnapshot(t *
 					if _, ok := filteredRedacted["Labels@odata.count"]; ok {
 						t.Fatalf("redacted count leaked %v", filteredRedacted)
 					}
+					if version == "4.02" {
+						countOnly := read(single, "Labels/$count($filter=$it ne 'zeta')", "")
+						if _, ok := countOnly["Labels"]; ok || countOnly["Labels@odata.count"] != float64(2) {
+							t.Fatalf("invalid count-only response %v", countOnly)
+						}
+						replacementCount := read(single, "Labels/$count", "replaced")
+						if _, ok := replacementCount["Labels"]; ok || replacementCount["Labels@odata.count"] != float64(1) {
+							t.Fatalf("invalid replacement count-only response %v", replacementCount)
+						}
+						redactedCount := read(single, "Labels/$count", "redacted")
+						if _, ok := redactedCount["Labels"]; ok {
+							t.Fatalf("redacted property leaked %v", redactedCount)
+						}
+						if _, ok := redactedCount["Labels@odata.count"]; ok {
+							t.Fatalf("redacted count leaked %v", redactedCount)
+						}
+					}
 					final := read(single, "Labels", "")
 					if !reflect.DeepEqual(final["Labels"], baseline["Labels"]) {
 						t.Fatalf("projection mutated stored/snapshot collection %v", final)

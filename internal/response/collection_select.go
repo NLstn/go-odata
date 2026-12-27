@@ -101,16 +101,21 @@ func ApplyCollectionSelectOptions(r *http.Request, object interface{}) error {
 	}
 	var values map[string]interface{}
 	var set func(string, interface{})
+	var remove func(string)
 	switch obj := object.(type) {
 	case *OrderedMap:
-		values, set = obj.ToMap(), obj.Set
+		values, set, remove = obj.ToMap(), obj.Set, obj.Delete
 	case map[string]interface{}:
 		values = obj
 		set = func(k string, v interface{}) { obj[k] = v }
+		remove = func(k string) { delete(obj, k) }
 	default:
 		return fmt.Errorf("cannot apply collection select options to %T", object)
 	}
 	for _, option := range options {
+		if option.CountOnly && (option.OrderBy != nil || option.Top != nil || option.Skip != nil) {
+			return fmt.Errorf("invalid count-only collection options")
+		}
 		raw, exists := values[option.Property]
 		if !exists {
 			continue
@@ -119,7 +124,13 @@ func ApplyCollectionSelectOptions(r *http.Request, object interface{}) error {
 		if err != nil {
 			return fmt.Errorf("collection %q: %w", option.Property, err)
 		}
+		// A count-only path filters the count, not a separately requested
+		// full collection. Keep the unfiltered owned copy for that union.
+		original := values
 		if option.Filter != nil || option.Search != nil {
+			if option.CountOnly && option.IncludeValue {
+				values = slices.Clone(values)
+			}
 			values = slices.DeleteFunc(values, func(item string) bool {
 				return !option.Filter.Matches(item) || !option.Search.Matches(item)
 			})
@@ -145,7 +156,7 @@ func ApplyCollectionSelectOptions(r *http.Request, object interface{}) error {
 			}
 			values = values[:min(*option.Top, len(values))]
 		}
-		if option.Count {
+		if option.Count || option.CountOnly {
 			key := option.Property + "@odata.count"
 			// OrderedMap is serialized in insertion order. Put count before value
 			// where the property already exists.
@@ -155,6 +166,13 @@ func ApplyCollectionSelectOptions(r *http.Request, object interface{}) error {
 			} else {
 				set(key, countValue(r, count))
 			}
+		}
+		if option.CountOnly {
+			if !option.IncludeValue {
+				remove(option.Property)
+				continue
+			}
+			values = original
 		}
 		set(option.Property, values)
 	}
