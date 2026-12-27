@@ -349,6 +349,13 @@ reference; use the explicit marker instead. String literals in URLs must be
 single-quoted. Right-hand navigation paths and property-to-property lambda
 predicates are not supported.
 
+For ordinary primitive comparisons, null compares equal only to null. A null
+operand makes a strict ordering comparison false; non-strict ordering includes
+the both-null case. In particular, a client filter such as `Number ne 1`
+includes rows with a null Number, rather than inheriting SQL UNKNOWN. Existing
+application-provided source authorization filters retain their database predicate
+semantics; do not assume their null behavior changed with client filtering.
+
 ## Query Options
 
 Virtual entities support the same OData query options as regular entities ($filter, $select, $expand, etc.). The parsed query options are available in the `OverwriteContext` parameter, allowing you to apply them to your custom data source:

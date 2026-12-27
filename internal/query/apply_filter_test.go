@@ -124,7 +124,7 @@ func TestNavigationFilterUsesTargetColumnMetadata(t *testing.T) {
 
 	sql, args := buildFilterCondition("postgres", filterExpr, bookMeta)
 
-	expectedSQL := `"nav_author"."custom_name" = ?`
+	expectedSQL := `("nav_author"."custom_name" IS NOT NULL AND "nav_author"."custom_name" = ?)`
 	if sql != expectedSQL {
 		t.Fatalf("expected SQL %q, got %q", expectedSQL, sql)
 	}
@@ -144,7 +144,7 @@ func TestNavigationFilterUsesMultiHopNavigationPath(t *testing.T) {
 
 	sql, args := buildFilterCondition("postgres", filterExpr, bookMeta)
 
-	expectedSQL := `"nav_author_publisher"."publisher_name" = ?`
+	expectedSQL := `("nav_author_publisher"."publisher_name" IS NOT NULL AND "nav_author_publisher"."publisher_name" = ?)`
 	if sql != expectedSQL {
 		t.Fatalf("expected SQL %q, got %q", expectedSQL, sql)
 	}
