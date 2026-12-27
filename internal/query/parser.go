@@ -32,7 +32,30 @@ type QueryOptions struct {
 
 // HasPropertySelectOptions reports whether response-local property projections are needed.
 func (o *QueryOptions) HasPropertySelectOptions() bool {
-	return o != nil && (len(o.SelectCollections) > 0 || len(o.SelectComplex) > 0)
+	return o != nil && (len(o.SelectCollections) > 0 || len(o.SelectComplex) > 0 || hasExpandedPropertySelectOptions(o.Expand))
+}
+
+// HasPropertySelectOptions reports whether this expanded subtree
+// requires property-local response projection.
+func (o ExpandOption) HasPropertySelectOptions() bool {
+	return len(o.SelectCollections) > 0 || len(o.SelectComplex) > 0 || hasExpandedPropertySelectOptions(o.Expand)
+}
+func hasExpandedPropertySelectOptions(options []ExpandOption) bool {
+	for _, opt := range options {
+		if opt.HasPropertySelectOptions() {
+			return true
+		}
+	}
+	return false
+}
+
+func hasExpandedCompute(options []ExpandOption) bool {
+	for _, opt := range options {
+		if opt.Compute != nil || hasExpandedCompute(opt.Expand) {
+			return true
+		}
+	}
+	return false
 }
 
 // CollectionSelectOption describes a property-local projection of a declared
@@ -59,6 +82,8 @@ type ParserConfig struct {
 
 // ExpandOption represents a single $expand clause
 type ExpandOption struct {
+	SelectCollections  []CollectionSelectOption // property-local options on the expanded entity
+	SelectComplex      []ComplexSelectOption    // property-local complex compute on the expanded entity
 	NavigationProperty string
 	IsRef              bool                   // true when the path ends with /$ref (return entity references only)
 	Select             []string               // Nested $select
@@ -518,7 +543,7 @@ func ParseQueryOptionsWithConfigAndCaseSensitivity(queryParams url.Values, entit
 	if err := parseComputeOption(queryParams, entityMetadata, options, config); err != nil {
 		return nil, err
 	}
-	if options.HasPropertySelectOptions() && (len(options.Apply) > 0 || options.Compute != nil || options.DeltaToken != nil) {
+	if options.HasPropertySelectOptions() && (len(options.Apply) > 0 || options.Compute != nil || options.DeltaToken != nil || hasExpandedCompute(options.Expand)) {
 		return nil, fmt.Errorf("property select options cannot be combined with $apply, $compute or $deltatoken")
 	}
 

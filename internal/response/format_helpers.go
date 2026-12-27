@@ -575,7 +575,7 @@ func contextProjection(expanded []oquery.ExpandOption, selected []string, r *htt
 		if opt.IsRef {
 			continue
 		}
-		nested := contextProjection(opt.Expand, opt.Select, r)
+		nested := contextProjection(opt.Expand, complexContextProjectionFor(opt.Select, opt.SelectComplex), r)
 		if len(nested) == 0 && len(opt.Select) == 0 && len(opt.Expand) == 0 && version.GetVersion(r.Context()).Minor == 0 {
 			continue
 		}

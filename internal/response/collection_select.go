@@ -5,11 +5,13 @@ import (
 	"encoding"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 
+	"github.com/nlstn/go-odata/internal/metadata"
 	"github.com/nlstn/go-odata/internal/query"
 )
 
@@ -18,23 +20,18 @@ type propertySelectContext struct {
 	options  []query.CollectionSelectOption
 	complex  []query.ComplexSelectOption
 	selected []string
+	expanded []query.ExpandOption
+	metadata *metadata.EntityMetadata
 }
 
 // WithPropertySelectOptions passes validated property-local options to the
 // response writers. Never reparse them in the serialization phase.
-func WithPropertySelectOptions(r *http.Request, options *query.QueryOptions) *http.Request {
+func WithPropertySelectOptions(r *http.Request, options *query.QueryOptions, md *metadata.EntityMetadata) *http.Request {
 	if !options.HasPropertySelectOptions() {
 		return r
 	}
-	return r.WithContext(context.WithValue(r.Context(), propertySelectContextKey{}, propertySelectContext{options.SelectCollections, options.SelectComplex, options.Select}))
+	return r.WithContext(context.WithValue(r.Context(), propertySelectContextKey{}, propertySelectContext{options: options.SelectCollections, complex: options.SelectComplex, selected: options.Select, expanded: options.Expand, metadata: md}))
 }
-func collectionSelectOptions(r *http.Request) []query.CollectionSelectOption {
-	if selection, ok := r.Context().Value(propertySelectContextKey{}).(propertySelectContext); ok {
-		return selection.options
-	}
-	return nil
-}
-
 func propertySelectProjection(r *http.Request) []string {
 	if selection, ok := r.Context().Value(propertySelectContextKey{}).(propertySelectContext); ok {
 		return selection.selected
@@ -45,7 +42,16 @@ func propertySelectProjection(r *http.Request) []string {
 // HasPropertySelectOptions reports whether the validated response-local options are present.
 func HasPropertySelectOptions(r *http.Request) bool {
 	selection, ok := r.Context().Value(propertySelectContextKey{}).(propertySelectContext)
-	return ok && (len(selection.options) > 0 || len(selection.complex) > 0)
+	return ok && (len(selection.options) > 0 || len(selection.complex) > 0 || hasNestedPropertySelect(selection.expanded))
+}
+
+func hasNestedPropertySelect(expanded []query.ExpandOption) bool {
+	for _, opt := range expanded {
+		if opt.HasPropertySelectOptions() {
+			return true
+		}
+	}
+	return false
 }
 
 // collectionStrings uses the JSON representation of a declared string
@@ -99,10 +105,14 @@ func collectionStrings(value interface{}) ([]string, error) {
 // response representation. An absent (e.g. redacted) property stays absent.
 // Count uses the collection size before local top/skip.
 func ApplyPropertySelectOptions(r *http.Request, object interface{}) error {
-	options := collectionSelectOptions(r)
-	if !HasPropertySelectOptions(r) {
+	selection, ok := r.Context().Value(propertySelectContextKey{}).(propertySelectContext)
+	if !ok || !HasPropertySelectOptions(r) || object == nil {
 		return nil
 	}
+	return applyPropertySelectAt(r, object, selection.options, selection.complex, selection.expanded, selection.metadata)
+}
+
+func applyPropertySelectAt(r *http.Request, object interface{}, options []query.CollectionSelectOption, complex []query.ComplexSelectOption, expanded []query.ExpandOption, md *metadata.EntityMetadata) error {
 	var values map[string]interface{}
 	var set func(string, interface{})
 	var remove func(string)
@@ -180,20 +190,87 @@ func ApplyPropertySelectOptions(r *http.Request, object interface{}) error {
 		}
 		set(option.Property, values)
 	}
-	if selection, ok := r.Context().Value(propertySelectContextKey{}).(propertySelectContext); ok {
-		for _, option := range selection.complex {
-			raw, exists := values[option.Property]
-			if !exists {
-				continue
-			}
-			computed, err := applyComplexSelect(r, raw, option)
-			if err != nil {
-				return err
-			}
-			set(option.Property, computed)
+	for _, option := range complex {
+		raw, exists := values[option.Property]
+		if !exists {
+			continue
 		}
+		computed, err := applyComplexSelect(r, raw, option)
+		if err != nil {
+			return err
+		}
+		set(option.Property, computed)
+	}
+	for _, opt := range expanded {
+		if !opt.HasPropertySelectOptions() {
+			continue
+		}
+		prop := md.FindNavigationProperty(opt.NavigationProperty)
+		if prop == nil {
+			return fmt.Errorf("missing expanded property metadata for %q", opt.NavigationProperty)
+		}
+		name := prop.JsonName
+		raw, exists := values[name]
+		if !exists && prop.Name != name {
+			name = prop.Name
+			raw, exists = values[name]
+		}
+		if !exists {
+			continue
+		}
+		target, err := md.ResolveNavigationTarget(prop.Name)
+		if err != nil {
+			return err
+		}
+		projected, err := applyExpandedPropertySelect(r, raw, opt, target)
+		if err != nil {
+			return err
+		}
+		set(name, projected)
 	}
 	return nil
+}
+
+// applyExpandedPropertySelect walks only already prepared child entities.
+// Copy maps and collections before rewriting them; hooks may own them.
+func applyExpandedPropertySelect(r *http.Request, raw interface{}, opt query.ExpandOption, md *metadata.EntityMetadata) (interface{}, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	v := reflect.ValueOf(raw)
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return nil, nil
+		}
+		v = v.Elem()
+	}
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array:
+		out := make([]interface{}, v.Len())
+		for i := range out {
+			child, err := applyExpandedPropertySelect(r, v.Index(i).Interface(), opt, md)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = child
+		}
+		return out, nil
+	case reflect.Map:
+		if v.IsNil() {
+			return nil, nil
+		}
+		entity, ok := v.Interface().(map[string]interface{})
+		if !ok {
+			return nil, fmt.Errorf("unexpected expanded entity map type %T", raw)
+		}
+		out := maps.Clone(entity)
+		if err := applyPropertySelectAt(r, out, opt.SelectCollections, opt.SelectComplex, opt.Expand, md); err != nil {
+			return nil, err
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("unexpected expanded selection value %T", raw)
+	}
 }
 
 // applyPropertySelectToItems rewrites only the response maps prepared by

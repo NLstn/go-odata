@@ -70,7 +70,7 @@ jobs:
         echo "Started complianceserver (pid $!)"
 
     - name: Run compliance suite
-      uses: NLstn/odata-compliance-suite@e486d4e7e035d83636f4790fa10280298c8f6cac # Expanded selection regressions
+      uses: NLstn/odata-compliance-suite@b81ce5a078c7f64bcafe774f3394f0e120b447e8 # Expanded property-local options regressions
       with:
         server: http://localhost:9090
         timeout: 60

@@ -19,13 +19,20 @@ import (
 // the full source complex value which the evaluator needs.
 func complexContextProjection(r *http.Request, selected []string) []string {
 	selection, ok := r.Context().Value(propertySelectContextKey{}).(propertySelectContext)
-	if !ok || len(selection.complex) == 0 {
+	if !ok {
+		return selected
+	}
+	return complexContextProjectionFor(selected, selection.complex)
+}
+
+func complexContextProjectionFor(selected []string, options []query.ComplexSelectOption) []string {
+	if len(options) == 0 {
 		return selected
 	}
 	out := make([]string, 0, len(selected))
 	for _, name := range selected {
 		var narrowed bool
-		for _, option := range selection.complex {
+		for _, option := range options {
 			if name == option.Property && !option.IncludeValue && len(option.Select) > 0 && !slices.Contains(option.Select, "*") {
 				for _, member := range option.Select {
 					path := name + "/" + member

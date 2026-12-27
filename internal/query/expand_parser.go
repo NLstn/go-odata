@@ -27,7 +27,11 @@ func parseExpandWithConfig(expandStr string, entityMetadata *metadata.EntityMeta
 
 	// Expand wildcard '*' to all navigation properties. This is available in
 	// OData 4.0 as well as 4.01.
-	expandedParts := make([]string, 0, len(parts))
+	type expandPart struct {
+		value    string
+		wildcard bool
+	}
+	expandedParts := make([]expandPart, 0, len(parts))
 	for _, part := range parts {
 		trimmed := strings.TrimSpace(part)
 		if trimmed == "*" {
@@ -37,25 +41,46 @@ func parseExpandWithConfig(expandStr string, entityMetadata *metadata.EntityMeta
 			}
 			for _, prop := range entityMetadata.Properties {
 				if prop.IsNavigationProp {
-					expandedParts = append(expandedParts, prop.JsonName)
+					expandedParts = append(expandedParts, expandPart{value: prop.JsonName, wildcard: true})
 				}
 			}
 		} else {
-			expandedParts = append(expandedParts, trimmed)
+			expandedParts = append(expandedParts, expandPart{value: trimmed})
 		}
 	}
 
 	result := make([]ExpandOption, 0, len(expandedParts))
+	seen := make(map[string]int, len(expandedParts))
+	wildcardEntries := make(map[string]bool)
 
 	for _, part := range expandedParts {
-		if part == "" {
+		if part.value == "" {
 			continue
 		}
 
-		expand, err := parseSingleExpandCoreWithConfig(part, entityMetadata, true, config, currentDepth, caseInsensitive)
+		expand, err := parseSingleExpandCoreWithConfig(part.value, entityMetadata, true, config, currentDepth, caseInsensitive)
 		if err != nil {
 			return nil, err
 		}
+		name := expand.NavigationProperty
+		if prop := entityMetadata.FindNavigationProperty(name); prop != nil {
+			name = prop.JsonName
+		}
+		if index, exists := seen[name]; exists {
+			if part.wildcard {
+				continue
+			}
+			if wildcardEntries[name] {
+				result[index] = expand
+				wildcardEntries[name] = false
+				continue
+			}
+			if result[index].HasPropertySelectOptions() || expand.HasPropertySelectOptions() {
+				return nil, fmt.Errorf("duplicate expand path %q with property select options", name)
+			}
+		}
+		seen[name] = len(result)
+		wildcardEntries[name] = part.wildcard
 		result = append(result, expand)
 	}
 
@@ -191,6 +216,10 @@ func parseSingleExpandCoreWithConfig(expandStr string, entityMetadata *metadata.
 		expand.NavigationProperty = strings.TrimSpace(expandStr)
 	}
 
+	if expand.HasPropertySelectOptions() && (expand.IsRef || expand.Compute != nil) {
+		return expand, fmt.Errorf("property select options require expanded entities without expansion-level compute")
+	}
+
 	// Validate navigation property exists only if metadata validation is enabled
 	if validateMetadata && entityMetadata != nil && !isNavigationProperty(expand.NavigationProperty, entityMetadata) {
 		return expand, fmt.Errorf("'%s' is not a valid navigation property", expand.NavigationProperty)
@@ -263,9 +292,8 @@ func parseNestedExpandOptionsCoreWithConfig(expand *ExpandOption, optionsStr str
 		case "$select":
 			selectProps := parseSelect(value)
 			if caseInsensitive && targetMetadata != nil && (strings.Contains(value, "(") || strings.Contains(value, "/$count")) {
-				// A nested complex member selection can be represented as
-				// an equivalent flat path. Do not silently drop property-local
-				// transformations that the expansion writer cannot evaluate.
+				// Flatten plain complex member selections, while retaining
+				// validated property-local transformations for the response.
 				var nestedOptions QueryOptions
 				if config == nil {
 					config = &ParserConfig{}
@@ -275,9 +303,11 @@ func parseNestedExpandOptionsCoreWithConfig(expand *ExpandOption, optionsStr str
 				if err != nil {
 					return err
 				}
-				if len(selectedExpands) > 0 || len(nestedOptions.SelectCollections) > 0 || len(nestedOptions.SelectComplex) > 0 {
-					return fmt.Errorf("property-local transformations within expanded selections are not supported")
+				if len(selectedExpands) > 0 {
+					return fmt.Errorf("implicit nested navigation expansions are not supported")
 				}
+				expand.SelectCollections = nestedOptions.SelectCollections
+				expand.SelectComplex = nestedOptions.SelectComplex
 			}
 			selectProps, err := resolveSelectKeys(selectProps, targetMetadata)
 			if err != nil {

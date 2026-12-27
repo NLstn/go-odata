@@ -2,6 +2,7 @@ package response
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 
@@ -212,6 +213,9 @@ func formatRefKeyValue(v reflect.Value) string {
 
 // ApplyExpandAnnotationsToMap applies expand annotations to a map-based entity representation.
 func ApplyExpandAnnotationsToMap(entityMap map[string]interface{}, expandOptions []query.ExpandOption, metadata *metadata.EntityMetadata) map[string]interface{} {
+	if hasNestedPropertySelect(expandOptions) {
+		entityMap = maps.Clone(entityMap)
+	}
 	return applyNestedExpandAnnotationsToMap(entityMap, expandOptions, metadata)
 }
 
@@ -247,6 +251,9 @@ func applyNestedExpandAnnotations(value interface{}, expandOptions []query.Expan
 				converted[iter.Key().String()] = iter.Value().Interface()
 			}
 			entityMap = converted
+		}
+		if hasNestedPropertySelect(expandOptions) {
+			entityMap = maps.Clone(entityMap)
 		}
 		return applyNestedExpandAnnotationsToMap(entityMap, expandOptions, metadata)
 	default:
