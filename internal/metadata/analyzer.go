@@ -113,8 +113,8 @@ type PropertyMetadata struct {
 	ReferentialConstraints map[string]string // Maps dependent property to principal property
 	// GormReferenceConstraints holds the belongs-to/has-one/has-many
 	// referential constraint(s) resolved from GORM's own relationship schema,
-	// for the common case where the gorm tag doesn't spell out
-	// foreignKey/references explicitly (so ReferentialConstraints is empty).
+	// for implicit mappings and self-referential mappings whose direction
+	// cannot be inferred by comparing field names.
 	// Resolved once here, at metadata-analysis time, instead of re-parsing
 	// the GORM schema on every $expand request.
 	GormReferenceConstraints []GormReferenceConstraint
@@ -592,7 +592,10 @@ func analyzeNavigationProperty(property *PropertyMetadata, field reflect.StructF
 			// without "foreignKey:"), or may be absent for a convention-based
 			// relationship GORM itself still resolves by name. Ask GORM's own
 			// relationship schema once, here, so $expand doesn't need to.
-			if len(property.ReferentialConstraints) == 0 {
+			if len(property.ReferentialConstraints) == 0 || (ownerType != nil && dereferenceType(ownerType) == fieldType) {
+				// In a self relationship both sides have the same field names.
+				// Only GORM's relationship direction can distinguish Parent
+				// (belongs-to) from Children (has-many).
 				property.GormReferenceConstraints = resolveGormReferenceConstraints(property, ownerType)
 			}
 		} else if strings.Contains(gormTag, "embedded") {
@@ -1706,9 +1709,7 @@ type GormReferenceConstraint struct {
 
 // resolveGormReferenceConstraints resolves a belongs-to/has-one/has-many
 // navigation property's referential constraint(s) from GORM's own
-// relationship schema — used when the gorm tag doesn't spell out
-// foreignKey/references explicitly, so extractReferentialConstraints found
-// nothing. This mirrors GORM's own relationship resolution (including its
+// relationship schema, for implicit mappings and self relationships. This mirrors GORM's own relationship resolution (including its
 // naming conventions) rather than re-implementing it, and runs once here at
 // metadata-analysis time instead of on every $expand request.
 func resolveGormReferenceConstraints(property *PropertyMetadata, ownerType reflect.Type) []GormReferenceConstraint {

@@ -96,9 +96,22 @@ or negative setting selects the default.
 | `MaxPageSize` | 1,000 | Rows per entity collection page, including navigation collections and references |
 | `RequestTimeout` | 30 seconds | Request dispatch and each detached async worker |
 | `MaxBatchSize` | 100 | Operations in a batch |
-| `MaxExpandDepth` | 10 | Nested expansion levels |
+| `MaxExpandDepth` | 10 | Maximum expanded relationship path depth, including recursive `$levels` |
 | `MaxInClauseSize` | 1,000 | Values in a single IN clause |
 | `AsyncConfig.MaxQueueSize` | 16 | Simultaneous background jobs when async processing is enabled |
+
+Recursive `$expand=Parent($levels=3)` repeats a cyclic navigation property.
+`$expand=*($levels=2)` expands all declared navigation properties and their
+related entities to the selected distance; explicitly named paths override the
+wildcard. The configured depth applies to keyed reads too, and `max` uses the
+remaining supported depth. When `max` encounters a previously expanded
+ancestor, it returns an entity reference instead of repeating that ancestor.
+Generated expansion trees are also limited to 4,096
+navigation items; wildcard `max` selects a supported distance within that limit.
+Named recursion currently supports same-type relationships, not derived-type
+casts. Recursive `max` uses ordinary JSON entity reads; singleton, direct
+single-navigation, Atom, transformed and change-tracking responses are not
+supported for this option.
 
 ```go
 service, err := odata.NewServiceWithConfig(db, odata.ServiceConfig{

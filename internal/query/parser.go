@@ -97,6 +97,8 @@ type ExpandOption struct {
 	Compute            *ComputeTransformation // Nested $compute
 	Count              bool                   // Nested $count - includes count of related entities
 	Levels             *int                   // Nested $levels - depth of recursive expansion (special value -1 for "max")
+	CycleReferences    bool                   // Replace repeated ancestors by references for normalized $levels=max
+	RecursiveLevels    bool                   // A normalized named recursive branch has its generated repeat as the last nested expand
 }
 
 // OrderByItem represents a single orderby clause

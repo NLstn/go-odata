@@ -628,7 +628,7 @@ func TestParseExpandWithAllSupportedNestedOptionKeys(t *testing.T) {
 		{name: "$top", expandQuery: "Descriptions($top=5)"},
 		{name: "$skip", expandQuery: "Descriptions($skip=1)"},
 		{name: "$count", expandQuery: "Descriptions($count=true)"},
-		{name: "$levels", expandQuery: "Descriptions($levels=max)"},
+		{name: "$levels", expandQuery: "Descriptions($levels=1)"},
 		{name: "$expand", expandQuery: "Descriptions($expand=Product)"},
 		{name: "$compute", expandQuery: "Descriptions($compute=length(Name) as NameLen)"},
 	}
@@ -1481,9 +1481,26 @@ func TestParseExpandWithNestedCount(t *testing.T) {
 	}
 }
 
+type TestLevelNode struct {
+	ID       uint            `json:"ID" gorm:"primaryKey" odata:"key"`
+	Title    string          `json:"Title"`
+	ParentID *uint           `json:"ParentID"`
+	Children []TestLevelNode `json:"Children" gorm:"foreignKey:ParentID;references:ID"`
+}
+
+func buildLevelNodeMetadata(t *testing.T) *metadata.EntityMetadata {
+	t.Helper()
+	md, err := metadata.AnalyzeEntity(&TestLevelNode{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setEntitiesRegistry(md)
+	return md
+}
+
 // TestParseExpandWithNestedLevels tests parsing $expand with nested $levels
 func TestParseExpandWithNestedLevels(t *testing.T) {
-	authorMeta, _ := buildAuthorBookMetadata(t)
+	authorMeta := buildLevelNodeMetadata(t)
 
 	tests := []struct {
 		name        string
@@ -1493,37 +1510,37 @@ func TestParseExpandWithNestedLevels(t *testing.T) {
 	}{
 		{
 			name:        "Levels with integer value",
-			expandQuery: "Books($levels=2)",
+			expandQuery: "Children($levels=2)",
 			expectErr:   false,
 			description: "Should accept numeric levels",
 		},
 		{
 			name:        "Levels with max",
-			expandQuery: "Books($levels=max)",
+			expandQuery: "Children($levels=max)",
 			expectErr:   false,
 			description: "Should accept 'max'",
 		},
 		{
 			name:        "Invalid levels - zero",
-			expandQuery: "Books($levels=0)",
+			expandQuery: "Children($levels=0)",
 			expectErr:   true,
 			description: "Should reject zero",
 		},
 		{
 			name:        "Invalid levels - negative",
-			expandQuery: "Books($levels=-5)",
+			expandQuery: "Children($levels=-5)",
 			expectErr:   true,
 			description: "Should reject negative numbers",
 		},
 		{
 			name:        "Invalid levels - text",
-			expandQuery: "Books($levels=invalid)",
+			expandQuery: "Children($levels=invalid)",
 			expectErr:   true,
 			description: "Should reject non-numeric non-max values",
 		},
 		{
 			name:        "Invalid levels - partial numeric",
-			expandQuery: "Books($levels=5abc)",
+			expandQuery: "Children($levels=5abc)",
 			expectErr:   true,
 			description: "Should reject values with trailing non-numeric characters",
 		},
@@ -1556,10 +1573,10 @@ func TestParseExpandWithNestedLevels(t *testing.T) {
 
 // TestParseExpandWithCountAndLevels tests parsing $expand with both $count and $levels
 func TestParseExpandWithCountAndLevels(t *testing.T) {
-	authorMeta, _ := buildAuthorBookMetadata(t)
+	authorMeta := buildLevelNodeMetadata(t)
 
 	params := url.Values{}
-	params.Set("$expand", "Books($count=true;$levels=3)")
+	params.Set("$expand", "Children($count=true;$levels=3)")
 
 	options, err := ParseQueryOptions(params, authorMeta)
 	if err != nil {
@@ -1614,10 +1631,10 @@ func TestParseExpandWithRecursiveLevels(t *testing.T) {
 
 // TestParseExpandWithAllNestedOptionsIncludingCountAndLevels tests all nested options together
 func TestParseExpandWithAllNestedOptionsIncludingCountAndLevels(t *testing.T) {
-	authorMeta, _ := buildAuthorBookMetadata(t)
+	authorMeta := buildLevelNodeMetadata(t)
 
 	params := url.Values{}
-	params.Set("$expand", "Books($filter=Title ne 'Archived';$select=Title;$orderby=Title;$top=5;$skip=2;$count=true;$levels=2)")
+	params.Set("$expand", "Children($filter=Title ne 'Archived';$select=Title;$orderby=Title;$top=5;$skip=2;$count=true;$levels=2)")
 
 	_, err := ParseQueryOptions(params, authorMeta)
 	if err != nil {

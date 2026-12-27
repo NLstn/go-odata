@@ -575,12 +575,18 @@ func contextProjection(expanded []oquery.ExpandOption, selected []string, r *htt
 		if opt.IsRef || opt.CountOnly {
 			continue
 		}
-		nested := contextProjection(opt.Expand, complexContextProjectionFor(opt.Select, opt.SelectComplex), r)
-		if len(nested) == 0 && len(opt.Select) == 0 && len(opt.Expand) == 0 && version.GetVersion(r.Context()).Minor == 0 {
+		nestedOptions := opt.Expand
+		// The last child of a normalized named $levels expansion is the
+		// generated repeat, not an additional explicit expand item.
+		if opt.RecursiveLevels && len(nestedOptions) > 0 {
+			nestedOptions = nestedOptions[:len(nestedOptions)-1]
+		}
+		nested := contextProjection(nestedOptions, complexContextProjectionFor(opt.Select, opt.SelectComplex), r)
+		if len(nested) == 0 && len(opt.Select) == 0 && len(nestedOptions) == 0 && version.GetVersion(r.Context()).Minor == 0 {
 			continue
 		}
 		name := opt.NavigationProperty
-		if opt.Levels != nil && (*opt.Levels > 1 || *opt.Levels == -1) {
+		if opt.RecursiveLevels || (opt.Levels != nil && (*opt.Levels > 1 || *opt.Levels == -1)) {
 			name += "+"
 		}
 		props = append(props, name+"("+strings.Join(nested, ",")+")")
