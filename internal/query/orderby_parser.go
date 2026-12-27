@@ -44,13 +44,21 @@ func parseOrderBy(orderByStr string, entityMetadata *metadata.EntityMetadata, co
 		// When entityMetadata is nil property validation is skipped – the caller has
 		// no schema to validate against.
 		if !computedAliases[item.Property] && entityMetadata != nil {
+			var prop *metadata.PropertyMetadata
+			var err error
 			if entityMetadata.IsSingleEntityNavigationPath(item.Property) {
-				_, _, _, _, err := resolveNavigationPropertyPath(item.Property, entityMetadata)
-				if err != nil {
-					return nil, fmt.Errorf("property '%s' does not exist", item.Property)
-				}
-			} else if !propertyExists(item.Property, entityMetadata) {
+				_, _, prop, _, err = resolveNavigationPropertyPath(item.Property, entityMetadata)
+			} else {
+				prop, _, err = entityMetadata.ResolvePropertyPath(item.Property)
+			}
+			if err != nil || prop == nil || prop.IsComputed {
 				return nil, fmt.Errorf("property '%s' does not exist", item.Property)
+			}
+			primitive, _ := prop.EffectivePrimitiveType()
+			if prop.IsNavigationProp || prop.IsComplexType || prop.IsStringCollection || prop.IsStream ||
+				primitive == metadata.PrimitiveTypeStream ||
+				strings.HasPrefix(string(primitive), "Edm.Geography") || strings.HasPrefix(string(primitive), "Edm.Geometry") {
+				return nil, fmt.Errorf("property '%s' is not a sortable primitive value", item.Property)
 			}
 		}
 

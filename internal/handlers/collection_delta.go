@@ -89,6 +89,17 @@ func (h *EntityHandler) buildDeltaEntries(r *http.Request, events []trackchanges
 			}
 			entries = append(entries, entry)
 		case trackchanges.ChangeTypeDeleted:
+			if version.GetVersion(r.Context()) == (version.Version{Major: 4}) {
+				// OData 4.0 JSON §14.2 uses a deleted-entity object, not
+				// the 4.01 removed control. Context and plain id are
+				// mandatory even when metadata=none.
+				entries = append(entries, map[string]interface{}{
+					"@odata.context": "#" + h.metadata.EntitySetName + "/$deletedEntity",
+					"id":             resourceID,
+					"reason":         "deleted",
+				})
+				continue
+			}
 			entry := make(map[string]interface{})
 			if includeMetadata {
 				entry["@odata.id"] = resourceID
@@ -96,7 +107,7 @@ func (h *EntityHandler) buildDeltaEntries(r *http.Request, events []trackchanges
 					entry["@odata.type"] = entityTypeAnnotation
 				}
 			}
-			if metadataLevel == response.MetadataFull && version.GetVersion(r.Context()).Is402OrLater() {
+			if metadataLevel == response.MetadataFull {
 				entry["@odata.context"] = "#" + h.metadata.EntitySetName + "/$deletedEntity"
 			}
 			entry["@odata.removed"] = map[string]string{"reason": "deleted"}

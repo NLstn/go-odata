@@ -604,7 +604,7 @@ func (r *Router) routeRequest(w http.ResponseWriter, req *http.Request, handler 
 			}
 
 			handler.HandleNavigationPropertyCount(w, req, keyString, components.NavigationProperty)
-		} else if !hasKey && components.NavigationProperty == "" {
+		} else if !hasKey && !isSingleton && components.NavigationProperty == "" {
 			handler.HandleCount(w, req)
 		} else {
 			if writeErr := response.WriteError(w, req, http.StatusBadRequest, "Invalid request",
@@ -781,6 +781,7 @@ func (r *Router) handlePropertyRequest(w http.ResponseWriter, req *http.Request,
 					PropertySegments:   propertySegments[1:],
 					PropertyPath:       strings.Join(propertySegments[1:], "/"),
 					IsRef:              components.IsRef,
+					IsValue:            components.IsValue,
 					IsCount:            components.IsCount,
 				}
 				r.handlePropertyRequest(w, req, targetHandler, newComponents)
@@ -789,6 +790,12 @@ func (r *Router) handlePropertyRequest(w http.ResponseWriter, req *http.Request,
 		}
 	}
 
+	if len(propertySegments) > 1 && (handler.IsStructuralProperty(components.NavigationProperty) || handler.IsStreamProperty(components.NavigationProperty)) {
+		if writeErr := response.WriteError(w, req, http.StatusNotFound, "Property not found", "The requested property path does not identify a resource"); writeErr != nil {
+			r.logger.Error("Error writing error response", "error", writeErr)
+		}
+		return
+	}
 	if handler.IsNavigationProperty(components.NavigationProperty) {
 		if components.IsValue {
 			handler.HandleNavigationMediaValue(w, req, keyString, components.NavigationProperty)
@@ -797,8 +804,8 @@ func (r *Router) handlePropertyRequest(w http.ResponseWriter, req *http.Request,
 		handler.HandleNavigationProperty(w, req, keyString, components.NavigationProperty, components.IsRef)
 	} else if handler.IsStreamProperty(components.NavigationProperty) {
 		if components.IsRef {
-			if writeErr := response.WriteError(w, req, http.StatusBadRequest, "Invalid request",
-				"$ref is not supported on stream properties"); writeErr != nil {
+			if writeErr := response.WriteError(w, req, http.StatusNotFound, "Resource not found",
+				"$ref requires an entity or a collection of entities"); writeErr != nil {
 				r.logger.Error("Error writing error response", "error", writeErr)
 			}
 			return
@@ -806,8 +813,8 @@ func (r *Router) handlePropertyRequest(w http.ResponseWriter, req *http.Request,
 		handler.HandleStreamProperty(w, req, keyString, components.NavigationProperty, components.IsValue)
 	} else if handler.IsStructuralProperty(components.NavigationProperty) {
 		if components.IsRef {
-			if writeErr := response.WriteError(w, req, http.StatusBadRequest, "Invalid request",
-				"$ref is not supported on structural properties"); writeErr != nil {
+			if writeErr := response.WriteError(w, req, http.StatusNotFound, "Resource not found",
+				"$ref requires an entity or a collection of entities"); writeErr != nil {
 				r.logger.Error("Error writing error response", "error", writeErr)
 			}
 			return
@@ -815,8 +822,8 @@ func (r *Router) handlePropertyRequest(w http.ResponseWriter, req *http.Request,
 		handler.HandleStructuralProperty(w, req, keyString, components.NavigationProperty, components.IsValue)
 	} else if handler.IsComplexTypeProperty(components.NavigationProperty) {
 		if components.IsRef {
-			if writeErr := response.WriteError(w, req, http.StatusBadRequest, "Invalid request",
-				"$ref is not supported on complex properties"); writeErr != nil {
+			if writeErr := response.WriteError(w, req, http.StatusNotFound, "Resource not found",
+				"$ref requires an entity or a collection of entities"); writeErr != nil {
 				r.logger.Error("Error writing error response", "error", writeErr)
 			}
 			return

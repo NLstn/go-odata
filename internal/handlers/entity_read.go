@@ -312,6 +312,11 @@ func (h *EntityHandler) HandleCollectionRef(w http.ResponseWriter, r *http.Reque
 	if !authorizeRequest(w, r, h.policy, buildEntityResourceDescriptor(h.metadata, "", []string{"$ref"}), auth.OperationQuery, h.logger) {
 		return
 	}
+	// Preserve the established query policy and hooks for singleton references,
+	// and also respect a denial of the singleton's read operation.
+	if h.metadata.IsSingleton && !authorizeRequest(w, r, h.policy, buildEntityResourceDescriptor(h.metadata, "", []string{"$ref"}), auth.OperationRead, h.logger) {
+		return
+	}
 
 	// Validate that $expand and $select are not used with $ref
 	// According to OData v4 spec, $ref only supports $filter, $top, $skip, $orderby, and $count
@@ -401,6 +406,20 @@ func (h *EntityHandler) HandleCollectionRef(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
+	if h.metadata.IsSingleton {
+		if len(entityIDs) == 0 {
+			WriteError(w, r, http.StatusNotFound, ErrMsgEntityNotFound, "Singleton not found")
+			return
+		}
+		if len(entityIDs) != 1 {
+			WriteError(w, r, http.StatusInternalServerError, ErrMsgInternalError, "Singleton query returned multiple entities")
+			return
+		}
+		if err := response.WriteEntityReference(w, r, h.metadata.SingletonName); err != nil {
+			h.logger.Error("Error writing singleton reference", "error", err)
+		}
+		return
+	}
 	if err := response.WriteEntityReferenceCollection(w, r, entityIDs, totalCount, nextLink); err != nil {
 		h.logger.Error("Error writing entity reference collection", "error", err)
 	}
