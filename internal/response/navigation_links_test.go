@@ -5,8 +5,6 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
-
-	"github.com/nlstn/go-odata/internal/query"
 )
 
 func TestAddNavigationLinksWithNilData(t *testing.T) {
@@ -109,27 +107,4 @@ func TestTruncateExpandedCollectionToTop(t *testing.T) {
 			t.Fatal("expected truncated=false for nil pointer")
 		}
 	})
-}
-
-func TestBuildExpandedCollectionNextLink(t *testing.T) {
-	top := 5
-	expandOpt := &query.ExpandOption{Top: &top}
-
-	result := BuildExpandedCollectionNextLink("http://svc", "Products", "1", "Descriptions", expandOpt)
-	expected := "http://svc/Products(1)/Descriptions?$skip=5"
-	if result != expected {
-		t.Errorf("expected %q, got %q", expected, result)
-	}
-}
-
-func TestBuildExpandedCollectionNextLinkWithSkip(t *testing.T) {
-	top := 5
-	skip := 10
-	expandOpt := &query.ExpandOption{Top: &top, Skip: &skip}
-
-	result := BuildExpandedCollectionNextLink("http://svc", "Products", "1", "Descriptions", expandOpt)
-	expected := "http://svc/Products(1)/Descriptions?$skip=15"
-	if result != expected {
-		t.Errorf("expected %q, got %q", expected, result)
-	}
 }

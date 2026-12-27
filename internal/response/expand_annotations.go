@@ -302,8 +302,8 @@ func applyNestedExpandAnnotationsToStruct(entityVal reflect.Value, expandOptions
 				targetMetadata, err := metadata.ResolveNavigationTarget(propMeta.Name)
 				if err == nil {
 					// Apply $top truncation for collection navigation properties.
-					// When a nested expand uses $top, ApplyPerParentExpand fetches top+1 items
-					// (one extra for nextLink detection). We must trim back to top here because
+					// Keep the response bounded even when count materialization or a hook
+					// supplies additional values. We must trim back to top here because
 					// this path (struct → map conversion) does not go through
 					// processNavigationPropertyOrderedWithMetadata, which is where the
 					// trimming normally happens for top-level expanded collections.
@@ -350,8 +350,8 @@ func applyNestedExpandAnnotationsToMap(entityMap map[string]interface{}, expandO
 		}
 
 		updatedValue, count := ApplyExpandOptionToValue(value, &opt, targetMetadata)
-		// Projected entities bypass the struct writer that drops the lookahead
-		// row. Limit the payload without changing a count already calculated.
+		// Projected entities bypass the struct writer. Limit the payload
+		// without changing a count already calculated.
 		if propMeta.NavigationIsArray && opt.Top != nil {
 			if val, truncated := TruncateExpandedCollectionToTop(reflect.ValueOf(updatedValue), *opt.Top); truncated {
 				updatedValue = val.Interface()

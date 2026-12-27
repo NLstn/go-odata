@@ -81,8 +81,13 @@ func applyExpandCallback(db *gorm.DB, expandOpt ExpandOption, targetMetadata *me
 		db = applyOffsetWithLimit(db, *expandOpt.Skip, expandOpt.Top)
 	}
 	if expandOpt.Top != nil {
-		// Fetch top+1 items so the response layer can detect truncation and emit @odata.nextLink.
-		db = db.Limit(*expandOpt.Top + 1)
+		// A client top is the total limit, not a server page size. Preserve
+		// existing count materialization until count-before-pagination is handled separately.
+		limit := *expandOpt.Top
+		if expandOpt.Count && limit < int(^uint(0)>>1) {
+			limit++
+		}
+		db = db.Limit(limit)
 	}
 
 	// Recursively apply nested expand options

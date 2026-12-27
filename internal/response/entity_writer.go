@@ -295,10 +295,10 @@ func writeFastEntity(buf *bytes.Buffer, entity reflect.Value, ctx *fastEntityCon
 		if e.navProp != nil && e.navProp.IsNavigationProp {
 			// Expanded navigation property: emit its value (with nested
 			// $select/$expand/$ref/$count already applied by ApplyExpandOptionToValue)
-			// plus @odata.count and @odata.nextLink, mirroring the expand branch of
+			// plus @odata.count, mirroring the expand branch of
 			// processNavigationPropertyOrderedWithMetadata.
 			if expandOpt := query.FindExpandOption(ctx.expandOptions, e.navProp.Name, e.navProp.JsonName); expandOpt != nil {
-				if err := ctx.writeExpandedNavigation(buf, entity.Field(j), e.navProp, info.JsonName, expandOpt, keySegment, writeKey, enc); err != nil {
+				if err := ctx.writeExpandedNavigation(buf, entity.Field(j), e.navProp, info.JsonName, expandOpt, writeKey, enc); err != nil {
 					return err
 				}
 				continue
@@ -382,16 +382,15 @@ func writeFastEntity(buf *bytes.Buffer, entity reflect.Value, ctx *fastEntityCon
 }
 
 // writeExpandedNavigation writes an expanded navigation property: its @odata.count
-// (when $count was requested), its @odata.nextLink (when a $top-limited collection
-// was truncated), and its value. It reproduces the expand branch of
+// (when $count was requested), and its value. A client $top limits the
+// entire expanded result, so fulfilling it must not emit a next link. It reproduces the expand branch of
 // processNavigationPropertyOrderedWithMetadata exactly, including the key order
-// (count, nextLink, value). The value — with nested $select/$expand/$ref/$count
+// (count, value). The value — with nested $select/$expand/$ref/$count
 // already applied by ApplyExpandOptionToValue — is serialized through encodeFallback,
 // which yields the same bytes the OrderedMap path's marshalTo produces for it.
-func (ctx *fastEntityContext) writeExpandedNavigation(buf *bytes.Buffer, fieldValue reflect.Value, navProp *PropertyMetadata, jsonName string, expandOpt *query.ExpandOption, keySegment string, writeKey func(string), enc **json.Encoder) error {
-	truncated := false
+func (ctx *fastEntityContext) writeExpandedNavigation(buf *bytes.Buffer, fieldValue reflect.Value, navProp *PropertyMetadata, jsonName string, expandOpt *query.ExpandOption, writeKey func(string), enc **json.Encoder) error {
 	if expandOpt.Top != nil && navProp.NavigationIsArray {
-		fieldValue, truncated = TruncateExpandedCollectionToTop(fieldValue, *expandOpt.Top)
+		fieldValue, _ = TruncateExpandedCollectionToTop(fieldValue, *expandOpt.Top)
 	}
 
 	updatedValue := fieldValue.Interface()
@@ -403,14 +402,6 @@ func (ctx *fastEntityContext) writeExpandedNavigation(buf *bytes.Buffer, fieldVa
 	if count != nil {
 		writeKey(jsonName + "@odata.count")
 		writeFastCount(buf, int64(*count), ctx.ieee754Compatible)
-	}
-
-	if truncated && keySegment != "" {
-		writeKey(jsonName + "@odata.nextLink")
-		nextLink := BuildExpandedCollectionNextLink(ctx.baseURL, ctx.entitySetName, keySegment, jsonName, expandOpt)
-		if err := writeJSONString(buf, nextLink, enc); err != nil {
-			return err
-		}
 	}
 
 	writeKey(jsonName)
