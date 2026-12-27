@@ -675,6 +675,10 @@ func parseSelectOption(queryParams url.Values, entityMetadata *metadata.EntityMe
 				continue
 			}
 
+			if _, ok := ParseOperationSelectItem(propName); ok {
+				continue
+			}
+
 			if strings.Contains(propName, "/") {
 				if !propertyExists(propName, entityMetadata) {
 					return fmt.Errorf("property '%s' does not exist in entity type", propName)
@@ -710,6 +714,11 @@ func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.Ent
 		if part == "" {
 			continue
 		}
+		if _, ok := ParseOperationSelectItem(part); ok {
+			selectedProps = append(selectedProps, part)
+			continue
+		}
+
 		openIdx := strings.IndexByte(part, '(')
 		path := part
 		if openIdx >= 0 {

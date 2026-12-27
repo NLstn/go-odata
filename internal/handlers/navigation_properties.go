@@ -141,7 +141,7 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 				if option == "expand" && !strings.Contains(strings.ToLower(value), "select") {
 					continue
 				}
-				if !strings.Contains(value, "(") && (!strings.Contains(value, "/") || !strings.Contains(strings.ToLower(value), "/$count")) {
+				if !strings.Contains(value, "(") && len(query.SelectedOperations(strings.Split(value, ","))) == 0 && (!strings.Contains(value, "/") || !strings.Contains(strings.ToLower(value), "/$count")) {
 					continue
 				}
 				options, err := h.parseQueryOptionsByNegotiatedVersion(r, targetMetadata, nil)
@@ -149,6 +149,11 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 					h.writeRequestError(w, r, err, http.StatusBadRequest, ErrMsgInvalidQueryOptions)
 					return
 				}
+				if len(query.SelectedOperations(options.Select)) > 0 {
+					h.writeInvalidQueryError(w, r, fmt.Errorf("operation selection on direct navigation is not supported"))
+					return
+				}
+
 				if options.HasPropertySelectOptions() {
 					if options.Top != nil || options.Skip != nil || options.Filter != nil || options.Count || len(options.OrderBy) > 0 || options.Search != "" || len(options.Expand) > 0 || options.Index || options.SkipToken != nil {
 						h.writeInvalidQueryError(w, r, fmt.Errorf("unsupported entity query options with structural collection selection on single navigation"))
@@ -362,6 +367,10 @@ func (h *EntityHandler) createNavParseQueryOptions(r *http.Request, targetMetada
 		if err != nil {
 			return nil, err
 		}
+		if len(query.SelectedOperations(queryOptions.Select)) > 0 {
+			return nil, fmt.Errorf("operation selection on direct navigation is not supported")
+		}
+
 		if pref := preference.ParsePrefer(r); pref.MaxPageSize != nil {
 			h.applyMaxPageSize(queryOptions, *pref.MaxPageSize)
 		}

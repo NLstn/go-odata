@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/nlstn/go-odata/internal/actions"
 	"github.com/nlstn/go-odata/internal/auth"
 	"github.com/nlstn/go-odata/internal/cache"
 	"github.com/nlstn/go-odata/internal/hookerrors"
@@ -30,6 +31,8 @@ type EntityHandler struct {
 	metadata             *metadata.EntityMetadata
 	entitiesMetadata     map[string]*metadata.EntityMetadata
 	entityHandlers       map[string]*EntityHandler
+	actions              map[string][]*actions.ActionDefinition
+	functions            map[string][]*actions.FunctionDefinition
 	namespace            string
 	tracker              *trackchanges.Tracker
 	logger               *slog.Logger

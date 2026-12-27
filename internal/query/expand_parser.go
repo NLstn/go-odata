@@ -313,6 +313,10 @@ func parseNestedExpandOptionsCoreWithConfig(expand *ExpandOption, optionsStr str
 			if err != nil {
 				return err
 			}
+			if len(SelectedOperations(selectProps)) > 0 {
+				return fmt.Errorf("operation selections within expanded entities are not supported")
+			}
+
 			expand.Select = selectProps
 			if validateMetadata {
 				if targetMetadata == nil {

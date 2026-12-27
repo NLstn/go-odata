@@ -314,6 +314,22 @@ func registerFunctions(service *odata.Service, db *gorm.DB) {
 	}); err != nil {
 		fmt.Printf("Failed to register GetInfo (Products) function: %v\n", err)
 	}
+	// Bound, side-effect-free fixture for nullable function parameter aliases.
+	if err := service.RegisterFunction(odata.FunctionDefinition{
+		Name: "DescribeNullable", IsBound: true, EntitySet: "Products",
+		Parameters: []odata.ParameterDefinition{{Name: "label", Type: reflect.TypeOf((*string)(nil)), Required: false}},
+		ReturnType: reflect.TypeOf(""),
+		Handler: func(w http.ResponseWriter, r *http.Request, entity interface{}, params map[string]interface{}) (interface{}, error) {
+			label, _ := params["label"].(*string)
+			if label == nil {
+				return "null", nil
+			}
+			return "label: " + *label, nil
+		},
+	}); err != nil {
+		fmt.Printf("Failed to register DescribeNullable function: %v\n", err)
+	}
+
 }
 
 // registerActions registers OData actions for compliance testing

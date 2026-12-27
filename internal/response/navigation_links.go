@@ -31,7 +31,7 @@ func addNavigationLinks(data interface{}, metadata EntityMetadataProvider, expan
 		annotationFilter = pref.IncludeAnnotations
 	}
 
-	propertyOptions := HasPropertySelectOptions(r) && fullMetadata != nil
+	propertyOptions := (HasPropertySelectOptions(r) || hasOperationAdvertisements(r)) && fullMetadata != nil
 	for i := 0; i < dataValue.Len(); i++ {
 		entity := dataValue.Index(i)
 

@@ -271,6 +271,8 @@ func (h *EntityHandler) writeEntityResponseWithETag(w http.ResponseWriter, r *ht
 		return
 	}
 
+	response.ApplyOperationAdvertisements(r, odataResponse)
+
 	if pref.OmitsNulls() {
 		response.OmitNullValues(odataResponse)
 	}
