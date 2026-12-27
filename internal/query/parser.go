@@ -37,6 +37,8 @@ type CollectionSelectOption struct {
 	Skip     *int
 	Count    bool
 	OrderBy  *OrderByItem
+	Filter   *CollectionSelectFilter
+	Search   *CollectionSelectSearch
 }
 
 // ParserConfig contains configuration options for query parsing
@@ -661,12 +663,19 @@ func parseSelectOption(queryParams url.Values, entityMetadata *metadata.EntityMe
 }
 
 func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.EntityMetadata, config *ParserConfig, caseInsensitive bool, options *QueryOptions) ([]string, []ExpandOption, error) {
-	parts := parseSelect(selectStr)
+	parts, err := splitWithDelimiter(selectStr, ',')
+	if err != nil {
+		return nil, nil, err
+	}
 	selectedProps := make([]string, 0, len(parts))
 	selectedExpands := make([]ExpandOption, 0)
 	optionPaths := make(map[string]bool)
 
 	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
 		if !strings.Contains(part, "(") {
 			selectedProps = append(selectedProps, part)
 			continue
@@ -688,7 +697,7 @@ func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.Ent
 					return nil, nil, fmt.Errorf("select options for property %q must not appear more than once", navPropName)
 				}
 				optionPaths[prop.JsonName] = true
-				collection, err := parseCollectionSelectItem(part[openIdx+1:len(part)-1], prop.JsonName)
+				collection, err := parseCollectionSelectItem(part[openIdx+1:len(part)-1], prop.JsonName, config.MaxInClauseSize)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -721,7 +730,7 @@ func parseSelectWithNestedOptions(selectStr string, entityMetadata *metadata.Ent
 		selectedExpands = append(selectedExpands, expand)
 	}
 
-	selectedProps, err := resolveSelectKeys(selectedProps, entityMetadata)
+	selectedProps, err = resolveSelectKeys(selectedProps, entityMetadata)
 	if err != nil {
 		return nil, nil, err
 	}

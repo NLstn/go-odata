@@ -119,6 +119,11 @@ func ApplyCollectionSelectOptions(r *http.Request, object interface{}) error {
 		if err != nil {
 			return fmt.Errorf("collection %q: %w", option.Property, err)
 		}
+		if option.Filter != nil || option.Search != nil {
+			values = slices.DeleteFunc(values, func(item string) bool {
+				return !option.Filter.Matches(item) || !option.Search.Matches(item)
+			})
+		}
 		count := int64(len(values))
 		if option.OrderBy != nil {
 			slices.SortFunc(values, func(a, b string) int {

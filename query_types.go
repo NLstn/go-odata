@@ -49,9 +49,14 @@ import (
 //	}
 type QueryOptions = query.QueryOptions
 
-// CollectionSelectOption describes property-local paging, ordering and counts
+// CollectionSelectOption describes property-local filtering, search, paging, ordering and counts
 // applied by the response serializer to the returned structural collection.
 type CollectionSelectOption = query.CollectionSelectOption
+
+// CollectionSelectFilter and CollectionSelectSearch are validated, property-local
+// string predicates. The response serializer evaluates them against returned items.
+type CollectionSelectFilter = query.CollectionSelectFilter
+type CollectionSelectSearch = query.CollectionSelectSearch
 
 // FilterExpression re-exports the parsed $filter expression type for external consumers.
 type FilterExpression = query.FilterExpression

@@ -462,6 +462,7 @@ func GetSampleProducts() []Product {
 		},
 		{
 			Name:           "Office Chair",
+			Labels:         FixtureLabels{"O'Reilly", "phase (one; ready", "Grüße 世界", "  Alpha  ", "alpha beta", "alpha gamma", "ALPHA", "quoted text"},
 			Price:          249.99,
 			Rating:         255,
 			Temperature:    127,
