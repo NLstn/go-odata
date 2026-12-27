@@ -149,7 +149,7 @@ func TestMetadataIntegrationXML(t *testing.T) {
 	}
 
 	// Verify referential constraints
-	if !strings.Contains(bodyStr, "<ReferentialConstraint>") {
+	if !strings.Contains(bodyStr, `<ReferentialConstraint Property="customerId" ReferencedProperty="id" />`) {
 		t.Error("XML should contain ReferentialConstraint elements")
 	}
 }
@@ -270,8 +270,8 @@ func TestMetadataIntegrationJSON(t *testing.T) {
 	}
 
 	// Check referential constraints
-	constraints, ok := customerNav["$ReferentialConstraint"].([]interface{})
-	if !ok || len(constraints) == 0 {
+	constraints, ok := customerNav["$ReferentialConstraint"].(map[string]interface{})
+	if !ok || constraints["customerId"] != "id" {
 		t.Error("$ReferentialConstraint not found or empty for customer navigation")
 	}
 

@@ -214,12 +214,12 @@ func TestMetadataWithReferentialConstraintsXML(t *testing.T) {
 	body := w.Body.String()
 
 	// Check for referential constraint in navigation property
-	if !strings.Contains(body, "<ReferentialConstraint>") {
+	if !strings.Contains(body, "<ReferentialConstraint ") {
 		t.Error("XML should contain ReferentialConstraint element")
 	}
 
 	// Check for property mapping
-	if !strings.Contains(body, `Name="CustomerID"`) && strings.Contains(body, `ReferencedProperty="ID"`) {
+	if !strings.Contains(body, `<ReferentialConstraint Property="customerId" ReferencedProperty="id" />`) {
 		t.Error("XML should contain referential constraint mapping CustomerID to ID")
 	}
 }
@@ -273,18 +273,11 @@ func TestMetadataWithReferentialConstraintsJSON(t *testing.T) {
 	}
 
 	// Check for referential constraints
-	constraints, ok := customerNav["$ReferentialConstraint"].([]interface{})
-	if !ok || len(constraints) == 0 {
-		t.Error("$ReferentialConstraint not found or empty")
-	} else {
-		constraint := constraints[0].(map[string]interface{})
-		if prop, ok := constraint["Property"].(string); !ok || prop != "CustomerID" {
-			t.Errorf("Expected Property=CustomerID, got %v", constraint["Property"])
-		}
-		if refProp, ok := constraint["ReferencedProperty"].(string); !ok || refProp != "ID" {
-			t.Errorf("Expected ReferencedProperty=ID, got %v", constraint["ReferencedProperty"])
-		}
+	constraints, ok := customerNav["$ReferentialConstraint"].(map[string]interface{})
+	if !ok || constraints["customerId"] != "id" {
+		t.Errorf("Expected customerId -> id, got %v", customerNav["$ReferentialConstraint"])
 	}
+
 }
 
 func TestEdmTypeMapping(t *testing.T) {

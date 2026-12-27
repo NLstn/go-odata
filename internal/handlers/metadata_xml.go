@@ -559,17 +559,19 @@ func (h *MetadataHandler) buildNavigationProperties(model metadataModel, entityM
 			containsTargetAttr = ` ContainsTarget="true"`
 		}
 
-		if len(prop.ReferentialConstraints) > 0 {
+		if constraints := model.csdlReferentialConstraints(entityMeta, &prop); len(constraints) > 0 {
 			builder.WriteString(fmt.Sprintf(`        <NavigationProperty Name="%s" Type="%s"%s>
 `, prop.JsonName, typeName, containsTargetAttr))
-			builder.WriteString(`          <ReferentialConstraint>
-`)
-			for dependent, principal := range prop.ReferentialConstraints {
-				builder.WriteString(fmt.Sprintf(`            <Property Name="%s" ReferencedProperty="%s" />
-`, dependent, principal))
+			dependents := make([]string, 0, len(constraints))
+			for dependent := range constraints {
+				dependents = append(dependents, dependent)
 			}
-			builder.WriteString(`          </ReferentialConstraint>
-        </NavigationProperty>
+			sort.Strings(dependents)
+			for _, dependent := range dependents {
+				builder.WriteString(fmt.Sprintf(`          <ReferentialConstraint Property="%s" ReferencedProperty="%s" />
+`, dependent, constraints[dependent]))
+			}
+			builder.WriteString(`        </NavigationProperty>
 `)
 		} else {
 			builder.WriteString(fmt.Sprintf(`        <NavigationProperty Name="%s" Type="%s"%s />

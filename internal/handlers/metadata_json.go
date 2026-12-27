@@ -108,6 +108,9 @@ func (h *MetadataHandler) buildMetadataJSON(model metadataModel, ver version.Ver
 		csdl["$Reference"] = references
 	}
 	csdl[model.namespace] = odataService
+	if model.schemaVersion != "" {
+		odataService["@Org.OData.Core.V1.SchemaVersion"] = model.schemaVersion
+	}
 
 	h.addJSONEnumTypes(model, odataService)
 	h.addJSONTypeDefinitions(model, odataService)
@@ -194,7 +197,7 @@ func (h *MetadataHandler) buildJSONComplexType(model metadataModel, info *comple
 
 	for _, prop := range info.Fields {
 		if prop.IsNavigationProp {
-			complexType[prop.JsonName] = h.buildJSONNavigationProperty(model, prop)
+			complexType[prop.JsonName] = h.buildJSONNavigationProperty(model, nil, prop)
 		} else {
 			complexType[prop.JsonName] = h.buildJSONPropertyDefinition(model, prop)
 		}
@@ -209,11 +212,7 @@ func (h *MetadataHandler) addJSONFunctionTypes(model metadataModel, odataService
 		for _, funcDef := range funcDefs {
 			overloads = append(overloads, h.buildJSONFunctionType(model, funcDef))
 		}
-		if len(overloads) == 1 {
-			odataService[funcName] = overloads[0]
-		} else {
-			odataService[funcName] = overloads
-		}
+		odataService[funcName] = overloads
 	}
 }
 
@@ -223,12 +222,17 @@ func (h *MetadataHandler) addJSONActionTypes(model metadataModel, odataService m
 		for _, actionDef := range actionDefs {
 			overloads = append(overloads, h.buildJSONActionType(model, actionDef))
 		}
-		if len(overloads) == 1 {
-			odataService[actionName] = overloads[0]
-		} else {
-			odataService[actionName] = overloads
-		}
+		odataService[actionName] = overloads
 	}
+}
+
+// XML CSDL uses Collection(Type) in a type name; JSON CSDL carries
+// the item type and a separate collection flag.
+func jsonCSDLType(typeName string) map[string]interface{} {
+	if strings.HasPrefix(typeName, "Collection(") && strings.HasSuffix(typeName, ")") {
+		return map[string]interface{}{"$Type": strings.TrimSuffix(strings.TrimPrefix(typeName, "Collection("), ")"), "$Collection": true}
+	}
+	return map[string]interface{}{"$Type": typeName}
 }
 
 func (h *MetadataHandler) buildJSONFunctionType(model metadataModel, funcDef *actions.FunctionDefinition) map[string]interface{} {
@@ -248,19 +252,15 @@ func (h *MetadataHandler) buildJSONFunctionType(model metadataModel, funcDef *ac
 
 	if funcDef.ReturnType != nil {
 		returnType := h.getEdmTypeName(funcDef.ReturnType)
-		funcType["$ReturnType"] = map[string]interface{}{
-			"$Type": returnType,
-		}
+		funcType["$ReturnType"] = jsonCSDLType(returnType)
 	}
 
 	if len(funcDef.Parameters) > 0 {
 		for _, param := range funcDef.Parameters {
 			paramType := h.getEdmTypeName(param.Type)
-			paramDef := map[string]interface{}{
-				"$Name":     param.Name,
-				"$Type":     paramType,
-				"$Nullable": !param.Required,
-			}
+			paramDef := jsonCSDLType(paramType)
+			paramDef["$Name"] = param.Name
+			paramDef["$Nullable"] = !param.Required
 			params = append(params, paramDef)
 		}
 	}
@@ -288,19 +288,15 @@ func (h *MetadataHandler) buildJSONActionType(model metadataModel, actionDef *ac
 
 	if actionDef.ReturnType != nil {
 		returnType := h.getEdmTypeName(actionDef.ReturnType)
-		actionType["$ReturnType"] = map[string]interface{}{
-			"$Type": returnType,
-		}
+		actionType["$ReturnType"] = jsonCSDLType(returnType)
 	}
 
 	if len(actionDef.Parameters) > 0 {
 		for _, param := range actionDef.Parameters {
 			paramType := h.getEdmTypeName(param.Type)
-			paramDef := map[string]interface{}{
-				"$Name":     param.Name,
-				"$Type":     paramType,
-				"$Nullable": !param.Required,
-			}
+			paramDef := jsonCSDLType(paramType)
+			paramDef["$Name"] = param.Name
+			paramDef["$Nullable"] = !param.Required
 			params = append(params, paramDef)
 		}
 	}
@@ -340,6 +336,9 @@ func (h *MetadataHandler) buildJSONEnumType(info *enumTypeInfo) map[string]inter
 func (h *MetadataHandler) buildJSONEntityType(model metadataModel, entityMeta *metadata.EntityMetadata) map[string]interface{} {
 	entityType := make(map[string]interface{})
 	entityType["$Kind"] = "EntityType"
+	if entityMeta.HasStream {
+		entityType["$HasStream"] = true
+	}
 
 	if entityMeta.IsOpenType {
 		entityType["$OpenType"] = true
@@ -378,12 +377,15 @@ func (h *MetadataHandler) buildJSONEntityType(model metadataModel, entityMeta *m
 
 func (h *MetadataHandler) addJSONRegularProperties(model metadataModel, entityType map[string]interface{}, entityMeta *metadata.EntityMetadata) {
 	for _, prop := range entityMeta.Properties {
-		if prop.IsNavigationProp {
+		if prop.IsNavigationProp || prop.IsStream {
 			continue
 		}
 
 		propDef := h.buildJSONPropertyDefinition(model, &prop)
 		entityType[prop.JsonName] = propDef
+	}
+	for _, stream := range entityMeta.StreamProperties {
+		entityType[stream.Name] = map[string]interface{}{"$Type": "Edm.Stream", "$Nullable": true}
 	}
 }
 
@@ -442,12 +444,12 @@ func (h *MetadataHandler) addJSONNavigationProperties(model metadataModel, entit
 			continue
 		}
 
-		navProp := h.buildJSONNavigationProperty(model, &prop)
+		navProp := h.buildJSONNavigationProperty(model, entityMeta, &prop)
 		entityType[prop.JsonName] = navProp
 	}
 }
 
-func (h *MetadataHandler) buildJSONNavigationProperty(model metadataModel, prop *metadata.PropertyMetadata) map[string]interface{} {
+func (h *MetadataHandler) buildJSONNavigationProperty(model metadataModel, entityMeta *metadata.EntityMetadata, prop *metadata.PropertyMetadata) map[string]interface{} {
 	navProp := make(map[string]interface{})
 	navProp["$Kind"] = "NavigationProperty"
 
@@ -462,14 +464,7 @@ func (h *MetadataHandler) buildJSONNavigationProperty(model metadataModel, prop 
 		navProp["$ContainsTarget"] = true
 	}
 
-	if len(prop.ReferentialConstraints) > 0 {
-		constraints := make([]map[string]string, 0, len(prop.ReferentialConstraints))
-		for dependent, principal := range prop.ReferentialConstraints {
-			constraints = append(constraints, map[string]string{
-				"Property":           dependent,
-				"ReferencedProperty": principal,
-			})
-		}
+	if constraints := model.csdlReferentialConstraints(entityMeta, prop); len(constraints) > 0 {
 		navProp["$ReferentialConstraint"] = constraints
 	}
 
@@ -479,8 +474,8 @@ func (h *MetadataHandler) buildJSONNavigationProperty(model metadataModel, prop 
 func (h *MetadataHandler) annotationJSONValue(value interface{}) interface{} {
 	if expr, ok := value.(map[string]interface{}); ok && len(expr) == 1 {
 		for _, kind := range []string{"$PropertyPath", "$NavigationPropertyPath"} {
-			if _, ok := expr[kind].(string); ok {
-				return expr
+			if path, ok := expr[kind].(string); ok {
+				return path
 			}
 		}
 	}
@@ -490,9 +485,7 @@ func (h *MetadataHandler) annotationJSONValue(value interface{}) interface{} {
 		for _, item := range collectionValues {
 			collection = append(collection, h.annotationJSONValue(item))
 		}
-		return map[string]interface{}{
-			"$Collection": collection,
-		}
+		return collection
 	}
 
 	if recordValues, ok := annotationRecordValues(value); ok {
@@ -500,9 +493,7 @@ func (h *MetadataHandler) annotationJSONValue(value interface{}) interface{} {
 		for _, key := range sortedAnnotationKeys(recordValues) {
 			record[key] = h.annotationJSONValue(recordValues[key])
 		}
-		return map[string]interface{}{
-			"$Record": record,
-		}
+		return record
 	}
 
 	return value

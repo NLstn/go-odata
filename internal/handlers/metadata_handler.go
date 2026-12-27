@@ -387,6 +387,38 @@ type typeDefinitionInfo struct {
 	MaxLength      int
 }
 
+// csdlReferentialConstraints translates ORM field references to the names
+// exposed by the CSDL model. Collection navigation constraints have no CSDL
+// representation, and a relationship whose dependent property lives on the
+// target (or whose fields cannot be resolved) must not advertise an invalid
+// constraint on the source.
+func (m metadataModel) csdlReferentialConstraints(source *metadata.EntityMetadata, nav *metadata.PropertyMetadata) map[string]string {
+	if source == nil || nav == nil || nav.NavigationIsArray || len(nav.ReferentialConstraints) == 0 {
+		return nil
+	}
+	target := m.entities[m.getEntitySetNameForType(nav.NavigationTarget)]
+	if target == nil {
+		return nil
+	}
+	resolve := func(entity *metadata.EntityMetadata, field string) string {
+		for _, prop := range entity.Properties {
+			if !prop.IsNavigationProp && (prop.Name == field || prop.FieldName == field || prop.JsonName == field || prop.ColumnName == field) {
+				return prop.JsonName
+			}
+		}
+		return ""
+	}
+	result := make(map[string]string, len(nav.ReferentialConstraints))
+	for dependent, principal := range nav.ReferentialConstraints {
+		d, p := resolve(source, dependent), resolve(target, principal)
+		if d == "" || p == "" {
+			return nil
+		}
+		result[d] = p
+	}
+	return result
+}
+
 func (m metadataModel) qualifiedTypeName(typeName string) string {
 	return fmt.Sprintf("%s.%s", m.namespace, typeName)
 }

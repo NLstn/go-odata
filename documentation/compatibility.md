@@ -75,14 +75,62 @@ receive `412 Precondition Failed` before the operation runs.
   binding helpers in `actions` were made internal; define actions through the
   documented [operation registration API](actions-and-functions.md).
 
+## Upgrading from v1.1.0
+
+This release retains the Go 1.26.12 minimum and the default OData response
+version (4.01). It corrects several wire contracts; applications that worked
+around the former responses should remove those workarounds.
+
+- Use the named stream property URL (for example `/Products(1)/Photo`) without
+  a trailing `/$value`. Media entities still use `/$value`. Null raw properties
+  return 204. Clients should not assume that writing a stream changes other
+  entity fields.
+- Use `$expand` to inline navigation values. Nested query options in
+  `$select` are for supported structural properties, not implicit expansion.
+  Honor the server's next link rather than assuming a link exists after
+  the client-requested `$top` has been satisfied. Counts describe the
+  filtered collection before paging.
+- For conditional writes, use an actual current ETag or `If-Match: *` to
+  require an existing entity. A specific ETag does not match an existing
+  resource without a validator. `If-None-Match: *` rejects an existing
+  resource even if it has no validator.
+- Completed async monitors return HTTP 200; read the original operation
+  status from `AsyncResult` or the embedded `application/http` response.
+  See [asynchronous processing](advanced-features.md#asynchronous-processing).
+- Refresh cached metadata. JSON CSDL annotation records and collections are
+  now plain objects and arrays; model paths are strings, operation definitions
+  are overload arrays, collection types use `$Collection`, and navigation
+  referential constraints use dependent-to-principal property maps. Existing
+  Go annotation registration inputs are still accepted.
+
+## Scope of the compliance audit
+
+The [specification-to-test matrix](https://github.com/NLstn/odata-compliance-suite/blob/main/SPEC_COVERAGE.md)
+maps the Core Protocol, URL Conventions, JSON Format and CSDL sections for
+4.0, 4.01 and 4.02 to concrete tests and identifies gaps. A reviewed section
+or passing test is not a claim that every requirement in that section is
+implemented. The aggregation extension and vocabulary catalogs have their
+own tests and are not part of this complete Core section inventory.
+
+Notable remaining limitations include open types and dynamic properties,
+derived types and containment, some direct property mutations, operation
+and navigation expressions, and optional delta, aggregation and CSDL
+expression features. In particular, declaring `Core.OptimisticConcurrency`
+manually does not itself enforce the mandatory missing-`If-Match` check on
+all applicable requests. Enforce that header in your application HTTP layer
+if advertising that contract; built-in entity mutations validate supplied
+preconditions. See [ETags](advanced-features.md#etags-optimistic-concurrency-control).
+The legacy parameter-only unbound action overload extension is not portable
+OData; prefer distinct action names.
+
 ## Release candidate checks
 
 - Review the exported API and documented behavior against the last stable
-  published 0.x release. Record intentional changes and migration steps in
+  published release. Record intentional changes and migration steps in
   the release notes, including any toolchain minimum or default that changed.
 - From a fresh downstream Go module, install the exact candidate and run the
-  README quickstart; also upgrade a representative 0.x consumer without a
-  local `replace`. Exercise metadata, CRUD, and a query on SQLite and PostgreSQL.
+  README quickstart; also upgrade a representative previous-version consumer
+  without a local `replace`. Exercise metadata, CRUD, and a query on SQLite and PostgreSQL.
   Run the [downstream upgrade scenario](../test/v1_upgrade_contract_test.go)
   for collection scoping, keyed authorization, redaction, and batch rollback.
 - Run the library checks and the pinned external compliance suite from that

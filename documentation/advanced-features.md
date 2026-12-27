@@ -225,6 +225,11 @@ Content-Type: application/json
 - **Wildcard**: `If-Match: *` - Match if the entity exists (any ETag value)
 - **No header**: Update proceeds without a client precondition
 
+Registering a `Core.OptimisticConcurrency` annotation does not itself enforce
+missing-header rejection on all requests. If advertising mandatory preconditions,
+enforce `If-Match` in your application HTTP layer. A supplied precondition
+is still checked by built-in entity mutations.
+
 ### ETag Generation
 
 ETags are automatically generated as weak ETags (format: `W/"hash"`) from a hash of the ETag field value. The same field value always produces the same ETag.
