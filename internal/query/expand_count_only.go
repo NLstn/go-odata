@@ -50,7 +50,22 @@ func loadCountOnlyExpand(db *gorm.DB, parents []reflect.Value, nav *metadata.Pro
 			tx := db.Session(&gorm.Session{NewDB: true}).Model(parent.Addr().Interface())
 			tx = applyFilter(tx, opt.Filter, target)
 			assoc := tx.Association(nav.Name)
-			n := assoc.Count()
+			var n int64
+			if opt.Search != "" {
+				// Use the scoped association loader for configured Go matching.
+				// Never count rows from outside this relationship.
+				children := reflect.New(reflect.SliceOf(target.EntityType))
+				if err := assoc.Find(children.Interface()); err != nil {
+					return err
+				}
+				matching, err := filterExpandedSearch(children.Elem(), opt.Search, target)
+				if err != nil {
+					return err
+				}
+				n = int64(matching.Len())
+			} else {
+				n = assoc.Count()
+			}
 			if assoc.Error != nil {
 				return assoc.Error
 			}
@@ -75,7 +90,7 @@ func loadCountOnlyExpand(db *gorm.DB, parents []reflect.Value, nav *metadata.Pro
 		return err
 	}
 	counts := map[string]int{}
-	if stmt.Schema.AfterFind {
+	if stmt.Schema.AfterFind || opt.Search != "" {
 		rows, e := fetchChildrenByParentKeys(db, *opt, target, constraints, keys)
 		if e != nil {
 			return e

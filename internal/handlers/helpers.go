@@ -318,6 +318,14 @@ func (h *EntityHandler) parseQueryOptionsByNegotiatedVersion(r *http.Request, en
 		}
 	}
 
+	if query.HasExpandedSearch(queryOptions.Expand) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead || response.IsAtomFormat(r) ||
+			strings.HasSuffix(r.URL.Path, "/$count") || strings.HasSuffix(r.URL.Path, "/$ref") ||
+			preference.ParsePrefer(r).TrackChangesRequested || queryOptions.DeltaToken != nil ||
+			len(queryOptions.Apply) > 0 || queryOptions.Compute != nil || h.metadata.SingletonName != "" {
+			return nil, fmt.Errorf("nested search requires an ordinary JSON entity read")
+		}
+	}
 	if query.HasCountOnlyExpand(queryOptions.Expand) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead || response.IsAtomFormat(r) ||
 			strings.HasSuffix(r.URL.Path, "/$count") || strings.HasSuffix(r.URL.Path, "/$ref") ||

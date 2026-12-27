@@ -53,7 +53,7 @@ func needsPerParentExpand(navProp *metadata.PropertyMetadata) bool {
 
 // needsPreloadCallback checks if an expand option requires a preload callback
 func needsPreloadCallback(expandOpt ExpandOption) bool {
-	return expandOpt.Select != nil || expandOpt.Filter != nil || expandOpt.OrderBy != nil ||
+	return expandOpt.Select != nil || expandOpt.Filter != nil || expandOpt.Search != "" || expandOpt.OrderBy != nil ||
 		expandOpt.Top != nil || expandOpt.Skip != nil || len(expandOpt.Expand) > 0 ||
 		expandOpt.Compute != nil || expandOpt.Count || expandOpt.Levels != nil
 }

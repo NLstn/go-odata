@@ -141,7 +141,7 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 				continue
 			}
 			for _, value := range vals {
-				if option == "expand" && !strings.Contains(strings.ToLower(value), "select") && !strings.Contains(strings.ToLower(value), "/$count") {
+				if option == "expand" && !strings.Contains(strings.ToLower(value), "select") && !strings.Contains(strings.ToLower(value), "/$count") && !strings.Contains(strings.ToLower(value), "search") {
 					continue
 				}
 				if !strings.Contains(value, "(") && len(query.SelectedOperations(strings.Split(value, ","))) == 0 && len(query.SelectedAnnotations(strings.Split(value, ","))) == 0 && (!strings.Contains(value, "/") || !strings.Contains(strings.ToLower(value), "/$count")) {
@@ -158,6 +158,11 @@ func (h *EntityHandler) handleGetNavigationProperty(w http.ResponseWriter, r *ht
 				}
 				if len(query.SelectedOperations(options.Select)) > 0 {
 					h.writeInvalidQueryError(w, r, fmt.Errorf("operation selection on direct navigation is not supported"))
+					return
+				}
+
+				if query.HasExpandedSearch(options.Expand) {
+					h.writeInvalidQueryError(w, r, fmt.Errorf("nested search on direct single navigation is not supported"))
 					return
 				}
 

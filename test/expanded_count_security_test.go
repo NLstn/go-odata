@@ -169,8 +169,9 @@ type ExpandedCountManyParent struct {
 	Items []ExpandedCountManyItem `json:"Items" gorm:"many2many:expanded_count_many_links"`
 }
 type ExpandedCountManyItem struct {
-	ID      int  `json:"ID" gorm:"primaryKey" odata:"key"`
-	Visible bool `json:"Visible"`
+	ID      int    `json:"ID" gorm:"primaryKey" odata:"key"`
+	Visible bool   `json:"Visible"`
+	Name    string `json:"Name" odata:"searchable"`
 }
 type expandedCountManyPolicy struct{}
 
@@ -192,7 +193,7 @@ func TestExpandedCountManyToMany(t *testing.T) {
 	if err := db.AutoMigrate(&ExpandedCountManyParent{}, &ExpandedCountManyItem{}); err != nil {
 		t.Fatal(err)
 	}
-	items := []ExpandedCountManyItem{{ID: 1, Visible: true}, {ID: 2, Visible: true}, {ID: 3, Visible: false}, {ID: 4, Visible: true}}
+	items := []ExpandedCountManyItem{{ID: 1, Visible: true, Name: "Blue Alpha"}, {ID: 2, Visible: true, Name: "Red Alpha"}, {ID: 3, Visible: false, Name: "Blue Gamma"}, {ID: 4, Visible: true, Name: "Blue Beta"}}
 	if err := db.Create(&items).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -254,6 +255,39 @@ func TestExpandedCountManyToMany(t *testing.T) {
 		for i, row := range body.Value {
 			if _, present := row["Items"]; present || row["Items@odata.count"] != float64([]int{1, 1, 0}[i]) {
 				t.Fatalf("wrong many-to-many count-only: %s", only.Body)
+			}
+		}
+
+		for _, only := range []bool{false, true} {
+			expansion := "Items($search=Blue;$orderby=ID;$top=1;$count=true;$select=ID)"
+			if only {
+				expansion = "Items/$count($search=Blue)"
+			}
+			q.Set("$expand", expansion)
+			r := authorizationRequest(svc, http.MethodGet, "/ExpandedCountManyParents?"+q.Encode(), "", map[string]string{"OData-MaxVersion": v})
+			var result struct{ Value []map[string]interface{} }
+			if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &result) != nil || len(result.Value) != 3 {
+				t.Fatalf("many-to-many search %d %s", r.Code, r.Body)
+			}
+			for i, row := range result.Value {
+				n := []int{1, 1, 0}[i]
+				if row["Items@odata.count"] != float64(n) {
+					t.Fatalf("wrong many-to-many search count: %s", r.Body)
+				}
+				raw, present := row["Items"]
+				if only {
+					if present {
+						t.Fatalf("count-only emitted children: %s", r.Body)
+					}
+					continue
+				}
+				children, ok := raw.([]interface{})
+				if !ok || len(children) != n {
+					t.Fatalf("wrong many-to-many search page: %s", r.Body)
+				}
+				if n > 0 && children[0].(map[string]interface{})["ID"] != float64([]int{1, 4, 0}[i]) {
+					t.Fatalf("wrong many-to-many search membership: %s", r.Body)
+				}
 			}
 		}
 

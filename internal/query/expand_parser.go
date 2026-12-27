@@ -222,10 +222,10 @@ func parseSingleExpandCoreWithConfig(expandStr string, entityMetadata *metadata.
 		expand.NavigationProperty = stripSuffix(expandStr)
 	}
 
-	if expand.CountOnly && validateMetadata && entityMetadata != nil {
+	if (expand.CountOnly || expand.Search != "") && validateMetadata && entityMetadata != nil {
 		prop := entityMetadata.FindNavigationProperty(expand.NavigationProperty)
 		if prop == nil || !prop.NavigationIsArray {
-			return expand, fmt.Errorf("count-only expansion requires a collection-valued navigation property")
+			return expand, fmt.Errorf("count-only or search expansion requires a collection-valued navigation property")
 		}
 	}
 
@@ -276,7 +276,7 @@ func parseNestedExpandOptionsCoreWithConfig(expand *ExpandOption, optionsStr str
 			key = normalizeQueryOptionKey(key)
 		}
 		key = strings.ToLower(key)
-		if expand.CountOnly && key != "$filter" {
+		if expand.CountOnly && key != "$filter" && key != "$search" {
 			return fmt.Errorf("unsupported count-only expansion option %q", key)
 		}
 		if seenOptions[key] {
@@ -393,6 +393,11 @@ func parseNestedExpandOptionsCoreWithConfig(expand *ExpandOption, optionsStr str
 				}
 				expand.Filter = filter
 			}
+		case "$search":
+			if _, err := parseStrictSearchExpression(value, caseInsensitive); err != nil {
+				return fmt.Errorf("invalid nested $search: %w", err)
+			}
+			expand.Search = value
 		case "$orderby":
 			if validateMetadata {
 				if targetMetadata == nil {

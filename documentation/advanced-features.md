@@ -907,11 +907,14 @@ The go-odata library automatically enhances `$search` query performance by utili
 
 ### Overview
 
-When you use the `$search` query parameter, the library:
+When you use the top-level `$search` query parameter, the library:
 1. Automatically detects if database FTS is available (SQLite FTS3/4/5 or PostgreSQL)
 2. If available, creates FTS tables/indexes and applies search at the database level
 3. If not available, falls back to the existing in-memory search implementation
 4. Keeps FTS tables synchronized with your data using triggers
+
+Nested search within an expanded collection instead uses the configured in-memory
+matching rules on scoped related rows. See [search within related collections](entities.md#search-within-related-collections).
 
 ### How It Works
 

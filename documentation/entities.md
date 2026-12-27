@@ -553,6 +553,21 @@ Non-string fields tagged `searchable` are converted to their default string repr
 Boolean operators (`AND`, `OR`, `NOT`) must be written in **uppercase** to be treated as operators;
 lowercase `and`, `or`, `not` are treated as regular search terms.
 
+### Search within related collections
+
+Use nested `$search` to restrict the related collection independently of the parent:
+
+- `/Categories?$expand=Products($search=laptop;$count=true;$top=5)` returns matching products, with the count before pagination.
+- `/Categories?$expand=Products/$ref($search=laptop)` returns matching entity references.
+- `/Categories?$expand=Products/$count($search=laptop)` returns only the matching count.
+
+Nested search uses the related entity's configured in-memory matching rules after
+its relationship and authorization filters. It does not use a database FTS index
+or fetch unrelated entities. A search-only count therefore needs to evaluate the
+matching candidates in memory; use an ordinary filtered count without search for
+SQL aggregation. This currently supports ordinary JSON entity reads, not singleton
+or directly addressed single-navigation responses.
+
 ### Fuzzy Matching
 
 Configure fuzzy matching tolerance using the `fuzziness` parameter:

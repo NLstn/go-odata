@@ -90,6 +90,7 @@ type ExpandOption struct {
 	Select             []string               // Nested $select
 	Expand             []ExpandOption         // Nested $expand
 	Filter             *FilterExpression      // Nested $filter
+	Search             string                 // Nested $search
 	OrderBy            []OrderByItem          // Nested $orderby
 	Top                *int                   // Nested $top
 	Skip               *int                   // Nested $skip
