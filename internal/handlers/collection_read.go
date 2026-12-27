@@ -1122,6 +1122,28 @@ func getNestedMapValueCaseInsensitive(row map[string]interface{}, propertyPath s
 }
 
 func evaluateFilterComparison(left interface{}, op query.FilterOperator, right interface{}) bool {
+	left = unwrapFilterOperand(left)
+	right = unwrapFilterOperand(right)
+	if op == query.OpIn {
+		if values, ok := right.([]interface{}); ok {
+			for _, value := range values {
+				if evaluateFilterComparison(left, query.OpEqual, value) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if left == nil || right == nil {
+		switch op {
+		case query.OpEqual, query.OpGreaterThanOrEqual, query.OpLessThanOrEqual:
+			return left == nil && right == nil
+		case query.OpNotEqual:
+			return (left == nil) != (right == nil)
+		default:
+			return false
+		}
+	}
 	switch op {
 	case query.OpEqual:
 		return compareMapValue(left, right) == 0
@@ -1146,6 +1168,25 @@ func evaluateFilterComparison(left interface{}, op query.FilterOperator, right i
 	default:
 		return false
 	}
+}
+
+// Unwrap nullable scalar pointers without converting integer precision or
+// conflating a literal string such as "<nil>" with an actual null.
+func unwrapFilterOperand(value interface{}) interface{} {
+	rv := reflect.ValueOf(value)
+	if !rv.IsValid() || rv.Kind() != reflect.Ptr {
+		return value
+	}
+	for rv.IsValid() && rv.Kind() == reflect.Ptr {
+		if rv.IsNil() {
+			return nil
+		}
+		rv = rv.Elem()
+	}
+	if !rv.IsValid() {
+		return nil
+	}
+	return rv.Interface()
 }
 
 func compareMapValue(left interface{}, right interface{}) int {
