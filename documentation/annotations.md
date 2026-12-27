@@ -99,7 +99,7 @@ Annotations can also take collection or record values. The library maps Go value
 - `map[string]interface{}`
 - Any map with string keys and values that are primitive values, nested collections, or nested records
 
-Nested values are emitted recursively. In JSON CSDL, collection values are wrapped in `{"$Collection": [...]}` and record values are wrapped in `{"$Record": {...}}`. A record containing a collection therefore becomes a `$Record` whose property value is a `$Collection`.
+Nested values are emitted recursively. JSON CSDL collection expressions are arrays, record expressions are objects, and model property/navigation paths are strings. The Go registration API still accepts the existing property-path input maps. Clients consuming older nonstandard `$Collection` or `$Record` wrappers must handle the standard shape instead.
 
 Example (Core.OptimisticConcurrency as a collection of property names):
 
@@ -115,16 +115,10 @@ if err != nil {
 JSON metadata excerpt for collection and record values (from the `Products` entity type):
 
 ```json
-"@Org.OData.Core.V1.OptimisticConcurrency": {
-  "$Collection": ["Version", "UpdatedAt"]
-},
+"@Org.OData.Core.V1.OptimisticConcurrency": ["Version", "UpdatedAt"],
 "@Org.OData.Core.V1.Example": {
-  "$Record": {
-    "DisplayName": "Product",
-    "Tags": {
-      "$Collection": ["Featured", "Seasonal"]
-    }
-  }
+  "DisplayName": "Product",
+  "Tags": ["Featured", "Seasonal"]
 }
 ```
 

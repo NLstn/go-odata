@@ -90,15 +90,9 @@ func TestAnnotations_CollectionValues_JSON(t *testing.T) {
 			t.Fatal("Missing @Org.OData.Core.V1.OptimisticConcurrency annotation")
 		}
 
-		// Should be wrapped in $Collection
-		collectionWrapper, ok := annotation.(map[string]interface{})
+		collection, ok := annotation.([]interface{})
 		if !ok {
-			t.Fatal("Collection annotation should be wrapped in a map")
-		}
-
-		collection, ok := collectionWrapper["$Collection"].([]interface{})
-		if !ok {
-			t.Fatal("Collection annotation should have $Collection key with array value")
+			t.Fatal("Collection annotation should be a JSON array")
 		}
 
 		if len(collection) != 1 {
@@ -235,15 +229,9 @@ func TestAnnotations_RecordValues_JSON(t *testing.T) {
 			t.Fatal("Missing @Org.OData.Core.V1.Example annotation")
 		}
 
-		// Should be wrapped in $Record
-		recordWrapper, ok := annotation.(map[string]interface{})
+		record, ok := annotation.(map[string]interface{})
 		if !ok {
-			t.Fatal("Record annotation should be wrapped in a map")
-		}
-
-		record, ok := recordWrapper["$Record"].(map[string]interface{})
-		if !ok {
-			t.Fatal("Record annotation should have $Record key with map value")
+			t.Fatal("Record annotation should be a JSON object")
 		}
 
 		if len(record) != 2 {
@@ -395,30 +383,18 @@ func TestAnnotations_NestedCollectionAndRecord_JSON(t *testing.T) {
 			t.Fatal("Missing @Org.OData.Capabilities.V1.FilterRestrictions annotation")
 		}
 
-		// Should be wrapped in $Collection
-		collectionWrapper, ok := annotation.(map[string]interface{})
+		collection, ok := annotation.([]interface{})
 		if !ok {
-			t.Fatal("Nested annotation should be wrapped in a map")
-		}
-
-		collection, ok := collectionWrapper["$Collection"].([]interface{})
-		if !ok {
-			t.Fatal("Nested annotation should have $Collection key with array value")
+			t.Fatal("Nested annotation should be a JSON array")
 		}
 
 		if len(collection) != 2 {
 			t.Errorf("Collection should have 2 items, got %d", len(collection))
 		}
 
-		// First item should be a record
-		firstItem, ok := collection[0].(map[string]interface{})
+		record1, ok := collection[0].(map[string]interface{})
 		if !ok {
-			t.Fatal("Collection item should be a map")
-		}
-
-		record1, ok := firstItem["$Record"].(map[string]interface{})
-		if !ok {
-			t.Fatal("Collection item should have $Record key")
+			t.Fatal("Collection item should be a JSON object")
 		}
 
 		if record1["PropertyPath"] != "Name" {
@@ -429,15 +405,9 @@ func TestAnnotations_NestedCollectionAndRecord_JSON(t *testing.T) {
 			t.Errorf("First record Filterable = %v, want true", record1["Filterable"])
 		}
 
-		// Second item should be a record
-		secondItem, ok := collection[1].(map[string]interface{})
+		record2, ok := collection[1].(map[string]interface{})
 		if !ok {
-			t.Fatal("Collection item should be a map")
-		}
-
-		record2, ok := secondItem["$Record"].(map[string]interface{})
-		if !ok {
-			t.Fatal("Collection item should have $Record key")
+			t.Fatal("Collection item should be a JSON object")
 		}
 
 		if record2["PropertyPath"] != "ID" {
