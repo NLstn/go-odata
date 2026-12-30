@@ -95,7 +95,7 @@ jobs:
         go-version: '1.26'
 
     - name: Run golangci-lint
-      uses: golangci/golangci-lint-action@v9
+      uses: golangci/golangci-lint-action@v10
       with:
         version: v2.11.4
         args: --timeout=5m
